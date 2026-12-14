@@ -71,6 +71,7 @@ header .room b{color:var(--gold);letter-spacing:2px;font-size:16px}
 .scores li{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
 .scores li span:first-child{flex:1}
 .scores b{color:var(--muted);width:36px;text-align:right}.scores b.plus{color:var(--ok)}
+.scores .brk{font-size:12px;color:var(--muted);align-self:center;white-space:nowrap}
 .scores .tot{width:36px;text-align:right;color:var(--gold);font-weight:700}
 .final{padding-left:24px;font-size:18px}.final li{margin:8px 0}.final li.win{color:var(--gold)}
 .end{text-align:center}.end .final{text-align:left;display:inline-block}

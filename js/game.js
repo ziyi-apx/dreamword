@@ -130,16 +130,19 @@
     const owner = {};
     for (const [id, c] of Object.entries(s.subs)) owner[c] = id;
     const correct = others.filter(p => s.votes[p.id] === tellerCard).map(p => p.id);
-    const delta = {}; s.players.forEach(p => { delta[p.id] = 0; });
+    const base = {}, bonus = {}, delta = {};
+    s.players.forEach(p => { base[p.id] = 0; bonus[p.id] = 0; delta[p.id] = 0; });
     const allOrNone = correct.length === 0 || correct.length === others.length;
-    if (allOrNone) others.forEach(p => { delta[p.id] += 2; });
-    else { delta[tellerId] += 3; correct.forEach(id => { delta[id] += 3; }); }
+    if (allOrNone) others.forEach(p => { base[p.id] += 2; });
+    else { base[tellerId] += 3; correct.forEach(id => { base[id] += 3; }); }
+    // 误导分：每有一票投给你的牌 +1，讲述者不算。没人猜中时同样照加。
     for (const p of others) {
       const c = s.votes[p.id];
-      if (c !== tellerCard && owner[c] && owner[c] !== tellerId) delta[owner[c]] += 1;
+      if (c !== tellerCard && owner[c] && owner[c] !== tellerId) bonus[owner[c]] += 1;
     }
+    s.players.forEach(p => { delta[p.id] = base[p.id] + bonus[p.id]; });
     s.players.forEach(p => { p.score += delta[p.id]; });
-    s.result = { delta, tellerId, tellerCard, owner, votes: { ...s.votes }, allOrNone, nCorrect: correct.length };
+    s.result = { delta, base, bonus, tellerId, tellerCard, owner, votes: { ...s.votes }, allOrNone, nCorrect: correct.length };
     s.ready = {};
     s.phase = 'reveal';
   }

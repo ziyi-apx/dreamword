@@ -271,6 +271,9 @@
       }
       case 'reveal': {
         const r = v.result;
+        const bonusOf = id => (r.bonus && r.bonus[id]) || 0;
+        const bonusTotal = v.players.reduce((sum, p) => sum + bonusOf(p.id), 0);
+        const bonusNote = bonusTotal ? `；误导票另算 +${bonusTotal} 分（每票 +1${r.nCorrect === 0 ? '，没人猜中也照算' : ''}）` : '';
         let msg;
         if (r.nCorrect === 0) msg = `没有人猜中，讲述者 0 分，其他人各 +2`;
         else if (r.allOrNone) msg = `所有人都猜中了，讲述者 0 分，其他人各 +2`;
@@ -280,14 +283,19 @@
           const voters = Object.keys(r.votes).filter(id => r.votes[id] === c);
           return `<div class="tcard ${isT ? 'answer' : ''}">${card(c, isT ? 'answer' : '', 'data-mode="zoom"')}<div class="owner">${isT ? '🪶 ' : ''}${esc(nameOf(owner))}</div><div class="voters">${voters.map(id => `<span>${esc(nameOf(id))}</span>`).join('') || '<em>无人投票</em>'}</div></div>`;
         }).join('');
-        const deltas = v.players.slice().sort((a, b) => b.score - a.score).map(p => `<li><span>${esc(p.name)}</span><b class="${r.delta[p.id] ? 'plus' : ''}">+${r.delta[p.id]}</b><span class="tot">${p.score}</span></li>`).join('');
+        const deltas = v.players.slice().sort((a, b) => b.score - a.score).map(p => {
+          const bn = bonusOf(p.id);
+          const base = r.base ? r.base[p.id] : r.delta[p.id] - bn;
+          const brk = bn ? `<small class="brk">基础 ${base} · 误导 +${bn}</small>` : '';
+          return `<li><span>${esc(p.name)}</span>${brk}<b class="${r.delta[p.id] ? 'plus' : ''}">+${r.delta[p.id]}</b><span class="tot">${p.score}</span></li>`;
+        }).join('');
         const ending = v.players.some(p => p.score >= v.target);
         const readyCount = v.players.filter(p => p.done).length;
         const meReady = v.players.some(p => p.id === v.me && p.done);
         const nextLabel = meReady
           ? `等待其他人…（${readyCount}/${v.players.length}）`
           : `准备好了${ending ? '，看最终结果' : '，下一轮'}`;
-        return clueBox(v) + `<div class="banner hi">${msg}</div><div class="table">${grid}</div>
+        return clueBox(v) + `<div class="banner hi">${msg}${bonusNote}</div><div class="table">${grid}</div>
           <section class="panel"><h3>本轮得分</h3><ul class="scores">${deltas}</ul>
           <button class="btn" data-act="next" ${meReady ? 'disabled' : ''}>${nextLabel}</button>
           <p class="muted small">${meReady ? '已准备好，等其他人点完就继续。' : `所有人都点「准备好了」才进入${ending ? '最终结果' : '下一轮'}。`}（${readyCount}/${v.players.length}）</p></section>`;
@@ -331,7 +339,7 @@
         <li>讲述者从手牌选一张，说出一句提示（词语、句子、歌名、声音都行），不要太直白也不要太隐晦。</li>
         <li>其他人从自己手牌中各选一张最符合提示的牌交出去。</li>
         <li>所有牌打乱后亮出，除讲述者外每人投票猜哪张是讲述者的牌（不能投自己的）。</li>
-        <li><b>计分：</b>如果所有人都猜中或没人猜中，讲述者 0 分，其他人各 2 分；否则讲述者和猜中的人各 3 分。另外，除讲述者外，每有一票投给你的牌，你 +1 分。</li>
+        <li><b>计分：</b>如果所有人都猜中或没人猜中，讲述者 0 分，其他人各 2 分；否则讲述者和猜中的人各 3 分。另外，除讲述者外，每有一票投给你的牌，你 +1 分（误导成功；即使所有人都没猜中，这 1 分也照算）。</li>
         <li>每轮打出的牌进入弃牌堆，每人补满手牌；牌堆不够时，弃牌堆洗匀后接着用。有人达到 30 分时游戏结束。</li>
         <li>每轮结算后，<b>所有人都点一次「准备好了」</b>才会进入下一轮；有人掉线卡住时，房主可以在右上角 ⋯ 提前结束本局。</li>
       </ol></details>`;
