@@ -23,6 +23,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 准备 7-Zip
+        run: |
+          if ! command -v 7z >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y p7zip-full
+          fi
+
+      # 防止误提交未加密的卡包：用错误密码测试，必须打不开
+      - name: 确认卡包已加密
+        run: |
+          if 7z t -p"__definitely_wrong__" cards/dreamword.7z >/dev/null 2>&1; then
+            echo "cards/dreamword.7z 没有加密，拒绝部署" >&2
+            exit 1
+          fi
+
       # 用仓库 Secret CARDS_PASSWORD 解密卡包，并把站点文件组装到 _site/
       - name: 解密卡包并组装站点
         env:

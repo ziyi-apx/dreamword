@@ -8,5 +8,8 @@ cards/dreamword.plain.zip
 # 本地构建产物
 _site/
 
+# 本地 7-Zip 二进制（可选，脚本会自动查找 7z/7zz）
+.tools/
+
 # macOS
 .DS_Store
