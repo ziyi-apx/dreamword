@@ -1,17 +1,38 @@
 #!/usr/bin/env bash
-# 卡包改过之后重新加密：cards/dreamword.zip → cards/dreamword.zip.enc（提交这个 .enc，明文的 zip 不提交）。
-# 密码必须和 GitHub 仓库 Secret「CARDS_PASSWORD」一致。
+# 用 zip 自带的密码加密卡包，生成 cards/dreamword.zip（提交这个文件）。
+# 用法：bash scripts/encrypt-cards.sh [图片文件夹 | 明文 zip]
+# 默认源：cards/dreamword.plain.zip（本地保留，已被 .gitignore 忽略）
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+SRC="${1:-cards/dreamword.plain.zip}"
 PASS="${CARDS_PASSWORD:-}"
 if [ -z "$PASS" ] && [ -f .cards-password ]; then PASS="$(tr -d '\r\n' < .cards-password)"; fi
 [ -n "$PASS" ] || { echo '缺少密码：export CARDS_PASSWORD=...，或写进 .cards-password' >&2; exit 1; }
-[ -f cards/dreamword.zip ] || { echo '找不到 cards/dreamword.zip' >&2; exit 1; }
+[ -e "$SRC" ] || { echo "找不到源：$SRC" >&2; exit 1; }
 
-python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); bad=z.testzip(); assert bad is None, bad; assert len(z.namelist()) >= 36' cards/dreamword.zip \
-  || { echo 'cards/dreamword.zip 不是有效卡包（或不足 36 张）' >&2; exit 1; }
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+if [ -d "$SRC" ]; then
+  cp -R "$SRC"/. "$TMP"/
+else
+  unzip -q "$SRC" -d "$TMP"
+fi
+find "$TMP" -name '__MACOSX' -prune -exec rm -rf {} + 2>/dev/null || true
+find "$TMP" -name '.DS_Store' -delete 2>/dev/null || true
 
-CARDS_PASSWORD="$PASS" openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt \
-  -in cards/dreamword.zip -out cards/dreamword.zip.enc -pass env:CARDS_PASSWORD
-echo "已生成 cards/dreamword.zip.enc（$(du -h cards/dreamword.zip.enc | cut -f1)），记得提交它"
+COUNT="$(find "$TMP" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.avif' \) | wc -l | tr -d ' ')"
+[ "$COUNT" -ge 36 ] || { echo "只有 $COUNT 张图片，至少需要 36 张" >&2; exit 1; }
+
+TARGET="$PWD/cards/dreamword.zip"
+rm -f "$TARGET"
+( cd "$TMP" && zip -q -r -X -P "$PASS" "$TARGET" . -x '.*' '*/.*' '__MACOSX/*' )
+
+# 校验：能用同一个密码解开，且图片数量一致
+CHECK="$(mktemp -d)"
+trap 'rm -rf "$TMP" "$CHECK"' EXIT
+unzip -q -P "$PASS" "$TARGET" -d "$CHECK"
+GOT="$(find "$CHECK" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.avif' \) | wc -l | tr -d ' ')"
+[ "$GOT" = "$COUNT" ] || { echo "加密后校验失败（$GOT/$COUNT）" >&2; exit 1; }
+
+echo "已生成加密卡包 cards/dreamword.zip（$COUNT 张，zip 自带密码）"
