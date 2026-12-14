@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>梦语 · 全部牌面</title>
+<style>body{margin:0;background:#160d27;color:#eee;font-family:system-ui,sans-serif;padding:16px}
+h1{font-size:20px;font-weight:600}a{color:#e8c872}
+.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
+figure{margin:0}img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;display:block;box-shadow:0 4px 14px #0008}
+figcaption{font-size:12px;opacity:.6;text-align:center;margin-top:4px}</style></head>
+<body><h1>全部牌面 <small id="n"></small> · <a href="./">返回游戏</a></h1><div class="g" id="g"></div>
+<script src="js/jszip.min.js"></script>
+<script src="js/cards.js?v=6"></script>
+<script>Cards.init().then(()=>{document.getElementById('n').textContent='（'+Cards.COUNT+' 张 · '+Cards.zipName+'）';
+const g=document.getElementById('g');for(let i=0;i<Cards.COUNT;i++){g.insertAdjacentHTML('beforeend',`<figure><img loading="lazy" src="${Cards.url(i)}"><figcaption>#${i+1}</figcaption></figure>`)}})
+.catch(e=>{document.getElementById('n').textContent='（牌面读取失败：'+(e&&e.message)+'）';});</script>
+</body></html>

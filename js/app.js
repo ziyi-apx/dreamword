@@ -1,0 +1,452 @@
+/* 联机（PeerJS / WebRTC）与界面 */
+(function () {
+  'use strict';
+  const PREFIX = 'dreamwords-v1-';
+  const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // ---------- 本地存储 ----------
+  const store = {
+    get(k, area) { try { return JSON.parse((area || localStorage).getItem(k)); } catch (e) { return null; } },
+    set(k, v, area) { try { (area || localStorage).setItem(k, JSON.stringify(v)); } catch (e) { } },
+    del(k, area) { try { (area || localStorage).removeItem(k); } catch (e) { } },
+  };
+  const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+  const genCode = () => Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+
+  // ---------- 运行时状态 ----------
+  let peer = null, role = null, code = null, myId = null, myName = '';
+  let hostState = null;            // 只有房主有
+  const conns = {};                // 房主：玩家 id -> 连接
+  let hostConn = null;             // 玩家：与房主的连接
+  let view = null;                 // 当前看到的画面
+  let status = '';                 // 连接状态提示
+  let pick = null;                 // 本地选中的牌（弹窗）
+  let retryTimer = null, everConnected = false;
+
+  function saveSession() {
+    const sess = { role, code, cid: myId, name: myName };
+    store.set('dw_sess', sess, sessionStorage);
+    store.set('dw_last', { ...sess, t: Date.now() });
+  }
+  function clearSession() {
+    store.del('dw_sess', sessionStorage);
+    store.del('dw_last');
+  }
+
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+
+  // ---------- 房主 ----------
+  function startHost(name, restoreCode, attempt) {
+    role = 'host'; myName = name;
+    myId = myId || rid();
+    code = restoreCode || genCode();
+    if (restoreCode && !hostState) hostState = store.get('dw_host_' + code);
+    if (!hostState) {
+      hostState = Game.newState(code);
+      Game.addPlayer(hostState, myId, name);
+    }
+    // 牌面只有一种来源：项目里的卡牌压缩包
+    hostState.deckSize = Cards.COUNT;
+    status = '正在创建房间…'; render();
+    openHostPeer(name, restoreCode, attempt);
+  }
+
+  function openHostPeer(name, restoreCode, attempt) {
+    if (peer) peer.destroy();
+    peer = new Peer(PREFIX + code, { debug: 1 });
+    peer.on('open', () => {
+      status = ''; everConnected = true;
+      saveSession(); saveHost(); broadcast();
+    });
+    peer.on('connection', conn => {
+      conn.on('data', msg => onHostMsg(conn, msg));
+      conn.on('close', () => onHostClose(conn));
+      conn.on('error', () => onHostClose(conn));
+    });
+    peer.on('disconnected', () => { status = '与信令服务器断开，重连中…'; render(); setTimeout(() => peer && !peer.destroyed && peer.reconnect(), 1500); });
+    peer.on('error', e => {
+      if (e.type === 'unavailable-id') {
+        if (restoreCode) {               // 刷新后旧 ID 还没释放，稍后重试
+          status = '正在恢复房间（最多约 1 分钟）…'; render();
+          if ((attempt || 0) < 25) setTimeout(() => startHost(name, code, (attempt || 0) + 1), 3000);
+          else { status = ''; toast('无法恢复房间，请重新创建'); }
+        } else { hostState = null; startHost(name, null); }
+      } else if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error' || e.type === 'socket-closed') {
+        status = '网络有问题，重连中…'; render();
+      } else if (e.type !== 'peer-unavailable') {
+        console.warn(e); toast('连接错误：' + e.type);
+      }
+    });
+  }
+
+  function saveHost() { if (hostState) store.set('dw_host_' + hostState.code, hostState); }
+
+  function onHostMsg(conn, msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'hello') {
+      const cid = String(msg.cid || '');
+      let p = hostState.players.find(x => x.id === cid);
+      if (!p) {
+        if (hostState.phase !== 'lobby') return conn.send({ t: 'fatal', msg: '游戏已经开始，无法加入新玩家' });
+        if (hostState.players.length >= Game.MAX) return conn.send({ t: 'fatal', msg: '房间已满（最多 6 人）' });
+        Game.addPlayer(hostState, cid, msg.name);
+        p = hostState.players[hostState.players.length - 1];
+        toast(p.name + ' 加入了房间');
+      }
+      if (conns[cid] && conns[cid] !== conn) { try { conns[cid].close(); } catch (e) { } }
+      conns[cid] = conn; conn.cid = cid; p.online = true;
+      saveHost(); broadcast();
+    } else if (msg.t === 'act' && conn.cid) {
+      doAct(conn.cid, msg.a, err => conn.send({ t: 'err', msg: err }));
+    } else if (msg.t === 'ping') {
+      conn.send({ t: 'pong' });
+    }
+  }
+  function onHostClose(conn) {
+    if (!conn.cid || conns[conn.cid] !== conn) return;
+    delete conns[conn.cid];
+    const p = hostState.players.find(x => x.id === conn.cid);
+    if (p) { p.online = false; broadcast(); }
+  }
+
+  function doAct(pid, a, onErr) {
+    try {
+      if (Game.apply(hostState, pid, a || {})) { saveHost(); broadcast(); }
+    } catch (e) {
+      if (e.userFacing) onErr(e.message); else { console.error(e); onErr('出错了'); }
+    }
+  }
+
+  function broadcast() {
+    for (const p of hostState.players) {
+      if (p.id === myId) continue;
+      const c = conns[p.id];
+      if (!c || !c.open) continue;
+      const v = Game.viewFor(hostState, p.id);
+      c.send({ t: 'state', v });
+    }
+    hostState.players.find(p => p.id === myId).online = true;
+    setView(Game.viewFor(hostState, myId));
+  }
+
+  // ---------- 玩家 ----------
+  function startClient(name, joinCode, cid) {
+    role = 'client'; myName = name; code = joinCode.toUpperCase();
+    myId = cid || myId || rid();
+    status = '正在连接房间 ' + code + '…'; render();
+    if (peer) peer.destroy();
+    peer = new Peer({ debug: 1 });
+    peer.on('open', connectHost);
+    peer.on('disconnected', () => setTimeout(() => peer && !peer.destroyed && peer.reconnect(), 1500));
+    peer.on('error', e => {
+      if (e.type === 'peer-unavailable') {
+        if (everConnected) { status = '房主暂时离线，等待重连…'; render(); scheduleRetry(3000); }
+        else { status = ''; peer.destroy(); peer = null; role = null; clearSession(); render(); toast('找不到房间 ' + code + '，请检查房间号'); }
+      } else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) {
+        status = '网络有问题，重连中…'; render(); scheduleRetry(3000);
+      } else { console.warn(e); }
+    });
+  }
+  function scheduleRetry(ms) {
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      if (!peer || peer.destroyed) return;
+      if (peer.disconnected) { peer.reconnect(); return scheduleRetry(ms); }
+      connectHost();
+    }, ms);
+  }
+  function connectHost() {
+    if (hostConn) { try { hostConn.close(); } catch (e) { } }
+    const c = peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
+    hostConn = c;
+    const openTimeout = setTimeout(() => { if (!c.open && hostConn === c) scheduleRetry(500); }, 10000);
+    c.on('open', () => {
+      clearTimeout(openTimeout);
+      everConnected = true; status = '';
+      c.send({ t: 'hello', cid: myId, name: myName });
+      saveSession(); render();
+    });
+    c.on('data', msg => {
+      if (msg.t === 'state') setView(msg.v);
+      else if (msg.t === 'err') toast(msg.msg);
+      else if (msg.t === 'fatal') { toast(msg.msg); leave(true); }
+    });
+    c.on('close', () => {
+      if (hostConn !== c || !role) return;
+      status = '与房主断开，重连中…'; render(); scheduleRetry(2000);
+    });
+  }
+
+  function act(a) {
+    if (role === 'host') doAct(myId, a, toast);
+    else if (hostConn && hostConn.open) hostConn.send({ t: 'act', a });
+    else toast('还没连上房主');
+  }
+
+  function leave(silent) {
+    if (!silent && !confirm(role === 'host' ? '你是房主，离开后其他人将无法继续。确定离开？' : '确定离开房间？')) return;
+    clearTimeout(retryTimer);
+    if (role === 'host' && hostState) store.del('dw_host_' + hostState.code);
+    if (peer) peer.destroy();
+    peer = null; hostConn = null; role = null; hostState = null; view = null; status = ''; everConnected = false;
+    for (const k in conns) delete conns[k];
+    clearSession(); history.replaceState(null, '', location.pathname + (/[?&]local\b/.test(location.search) ? '?local' : ''));
+    render();
+  }
+
+  // ---------- 渲染 ----------
+  function setView(v) {
+    const prevPhase = view && view.phase;
+    view = v;
+    if (prevPhase !== v.phase) pick = null;
+    render();
+  }
+
+  const card = (id, extra, attrs) => `<button class="card ${extra || ''}" data-card="${id}" ${attrs || ''}><img src="${Cards.url(id)}" data-id="${id}" alt="" draggable="false"></button>`;
+  const nameOf = id => { const p = view.players.find(x => x.id === id); return p ? p.name : '?'; };
+
+  function render() {
+    const app = $('#app');
+    if (!role) { app.innerHTML = homeHTML(); bindHome(); return; }
+    if (!view) { app.innerHTML = `<div class="center"><div class="spinner"></div><p>${esc(status || '连接中…')}</p><button class="btn ghost" data-act="leave">取消</button></div>`; return; }
+    const clue = $('#clue'), clueVal = clue ? clue.value : null, clueFocus = clue && document.activeElement === clue;
+    app.innerHTML = topbar() + (status ? `<div class="status">${esc(status)}</div>` : '') + `<main>${phaseHTML()}</main>` + modalHTML();
+    const clue2 = $('#clue');
+    if (clue2 && clueVal != null) { clue2.value = clueVal; if (clueFocus) clue2.focus(); }
+  }
+
+  function topbar() {
+    const v = view;
+    const chips = v.players.map(p => {
+      const cls = [p.id === v.me ? 'me' : '', p.id === v.tellerId && v.phase !== 'lobby' && v.phase !== 'end' ? 'teller' : '', p.done ? 'done' : '', p.online ? '' : 'off'].join(' ');
+      return `<div class="chip ${cls}"><span class="nm">${p.id === v.tellerId && v.phase !== 'lobby' && v.phase !== 'end' ? '🪶 ' : ''}${esc(p.name)}</span>${v.phase === 'lobby' ? '' : `<b>${p.score}</b>`}${p.done ? '<i>✓</i>' : ''}</div>`;
+    }).join('');
+    return `<header><div class="row"><div class="room">房间 <b>${esc(v.code)}</b> <button class="link" data-act="share">分享</button></div>
+      <div class="meta">${v.phase !== 'lobby' ? `第 ${v.round} 轮 · 牌堆 ${v.deckLeft} · 弃牌 ${v.discardLeft || 0}` : ''} <button class="link" data-act="menu">⋯</button></div></div>
+      <div class="chips">${chips}</div></header>`;
+  }
+
+  function clueBox(v) {
+    const t = nameOf(v.tellerId);
+    return `<div class="clue"><small>${esc(t)} 的提示</small><div>${v.clue ? '「' + esc(v.clue) + '」' : '<span class="muted">（口头说出的）</span>'}</div></div>`;
+  }
+
+  function phaseHTML() {
+    const v = view, isTeller = v.me === v.tellerId, isHost = v.me === v.hostId;
+    switch (v.phase) {
+      case 'lobby': {
+        const n = v.players.length;
+        return `<section class="panel"><h2>等待玩家加入（${n}/6）</h2>
+          <p class="muted">让朋友打开这个网页，输入房间号 <b class="big">${esc(v.code)}</b>，或直接点「分享」把链接发给他们。</p>
+          <ul class="plist">${v.players.map((p, i) => `<li>${esc(p.name)}${i === 0 ? ' <span class="tag">房主</span>' : ''}${p.id === v.me ? ' <span class="tag">你</span>' : ''}${p.online ? '' : ' <span class="tag off">离线</span>'}${isHost && i > 0 ? ` <button class="link danger" data-act="kick" data-id="${esc(p.id)}">移除</button>` : ''}</li>`).join('')}</ul>
+          ${deckHTML(v, isHost)}
+          ${isHost ? `<button class="btn" data-act="start" ${n < Game.MIN || n > Game.MAX ? 'disabled' : ''}>开始游戏</button>${n < Game.MIN ? `<p class="muted small">至少需要 ${Game.MIN} 人</p>` : ''}` : '<p class="muted">等待房主开始游戏…</p>'}
+          </section>${rulesHTML()}`;
+      }
+      case 'tell':
+        return isTeller
+          ? `<div class="banner hi">你是本轮讲述者 🪶<br><small>选一张牌，想一句提示（一个词、一句话、一个声音都可以），可以写下来，也可以直接说出来。</small></div>${handHTML('tell')}`
+          : `<div class="banner">等待 <b>${esc(nameOf(v.tellerId))}</b> 选牌并给出提示…</div>${handHTML('view')}`;
+      case 'submit': {
+        if (isTeller) return clueBox(v) + `<div class="banner">等待其他人出牌…</div><div class="single">${card(v.mySub, 'mine')}<p class="muted small">你出的牌</p></div>${handHTML('view')}`;
+        if (v.mySub == null) return clueBox(v) + `<div class="banner hi">从手牌中选一张最符合提示的牌，迷惑其他人！</div>${handHTML('submit')}`;
+        return clueBox(v) + `<div class="banner">已出牌，等待其他人…</div><div class="single">${card(v.mySub, 'mine')}<p class="muted small">你出的牌</p></div>${handHTML('view')}`;
+      }
+      case 'vote': {
+        let head;
+        if (isTeller) head = `<div class="banner">大家正在猜哪张是你的牌…</div>`;
+        else if (v.myVote == null) head = `<div class="banner hi">猜猜哪一张是 <b>${esc(nameOf(v.tellerId))}</b> 的牌？</div>`;
+        else head = `<div class="banner">已投票，等待其他人…</div>`;
+        const grid = v.table.map((c, i) => {
+          const mine = c === v.mySub, voted = c === v.myVote;
+          return `<div class="tcard">${card(c, (mine ? 'mine ' : '') + (voted ? 'voted' : ''), `data-mode="${!isTeller && v.myVote == null && !mine ? 'vote' : 'zoom'}"`)}<div class="num">${i + 1}${mine ? ' · 你的牌' : ''}${voted ? ' · 你的选择' : ''}</div></div>`;
+        }).join('');
+        return clueBox(v) + head + `<div class="table">${grid}</div>`;
+      }
+      case 'reveal': {
+        const r = v.result;
+        let msg;
+        if (r.nCorrect === 0) msg = `没有人猜中，讲述者 0 分，其他人各 +2`;
+        else if (r.allOrNone) msg = `所有人都猜中了，讲述者 0 分，其他人各 +2`;
+        else msg = `${r.nCorrect} 人猜中，讲述者和猜中者各 +3`;
+        const grid = v.table.map(c => {
+          const owner = r.owner[c], isT = owner === r.tellerId;
+          const voters = Object.keys(r.votes).filter(id => r.votes[id] === c);
+          return `<div class="tcard ${isT ? 'answer' : ''}">${card(c, isT ? 'answer' : '', 'data-mode="zoom"')}<div class="owner">${isT ? '🪶 ' : ''}${esc(nameOf(owner))}</div><div class="voters">${voters.map(id => `<span>${esc(nameOf(id))}</span>`).join('') || '<em>无人投票</em>'}</div></div>`;
+        }).join('');
+        const deltas = v.players.slice().sort((a, b) => b.score - a.score).map(p => `<li><span>${esc(p.name)}</span><b class="${r.delta[p.id] ? 'plus' : ''}">+${r.delta[p.id]}</b><span class="tot">${p.score}</span></li>`).join('');
+        const ending = v.players.some(p => p.score >= v.target);
+        return clueBox(v) + `<div class="banner hi">${msg}</div><div class="table">${grid}</div>
+          <section class="panel"><h3>本轮得分</h3><ul class="scores">${deltas}</ul>
+          <button class="btn" data-act="next">${ending ? '查看最终结果' : '下一轮'}</button></section>`;
+      }
+      case 'end': {
+        const list = v.players.slice().sort((a, b) => b.score - a.score);
+        const top = list[0].score;
+        return `<section class="panel end"><h2>游戏结束</h2><ol class="final">${list.map(p => `<li class="${p.score === top ? 'win' : ''}">${p.score === top ? '👑 ' : ''}${esc(p.name)} <b>${p.score}</b></li>`).join('')}</ol>
+          ${isHost ? '<button class="btn" data-act="restart">再来一局</button>' : '<p class="muted">等待房主开始新一局…</p>'}</section>`;
+      }
+    }
+    return '';
+  }
+
+  function deckHTML(v, isHost) {
+    const desc = `项目卡包 ${esc(Cards.zipName || 'cards/dreamword.zip')} · ${v.deckSize} 张`;
+    const html = `<div class="deck"><span class="muted">牌面</span> ${desc}`;
+    if (!isHost) return html + '</div>';
+    return html + `<p class="muted small">所有牌面都来自项目里的卡牌压缩包，开始游戏后不能更换。想换牌请替换 <code>cards/${esc(Cards.zipName || 'dreamword.zip')}</code> 后刷新。</p></div>`;
+  }
+
+  function handHTML(mode) {
+    const h = view.hand;
+    return `<div class="handwrap"><div class="label">你的手牌${mode === 'view' ? '（点开可放大）' : ''}</div><div class="hand">${h.map(c => card(c, '', `data-mode="${mode === 'view' ? 'zoom' : mode}"`)).join('')}</div></div>`;
+  }
+
+  function modalHTML() {
+    if (pick == null) return '';
+    const { id, mode } = pick;
+    let actions = '';
+    if (mode === 'tell') actions = `<input id="clue" maxlength="80" placeholder="写下提示（可留空，直接说出来）" autocomplete="off"><button class="btn" data-act="confirm">就用这张，出牌！</button>`;
+    else if (mode === 'submit') actions = `<button class="btn" data-act="confirm">出这张牌</button>`;
+    else if (mode === 'vote') actions = `<button class="btn" data-act="confirm">投给这张</button>`;
+    return `<div class="modal" data-act="close"><div class="mbox"><img src="${Cards.url(id)}" data-id="${id}" alt=""><div class="mact">${actions}<button class="btn ghost" data-act="close">${actions ? '再想想' : '关闭'}</button></div></div></div>`;
+  }
+
+  function rulesHTML() {
+    return `<details class="panel rules"><summary>游戏规则</summary>
+      <ol>
+        <li>每人 6 张手牌，大家轮流当<b>讲述者</b>。</li>
+        <li>讲述者从手牌选一张，说出一句提示（词语、句子、歌名、声音都行），不要太直白也不要太隐晦。</li>
+        <li>其他人从自己手牌中各选一张最符合提示的牌交出去。</li>
+        <li>所有牌打乱后亮出，除讲述者外每人投票猜哪张是讲述者的牌（不能投自己的）。</li>
+        <li><b>计分：</b>如果所有人都猜中或没人猜中，讲述者 0 分，其他人各 2 分；否则讲述者和猜中的人各 3 分。另外，除讲述者外，每有一票投给你的牌，你 +1 分。</li>
+        <li>每轮打出的牌进入弃牌堆，每人补满手牌；牌堆不够时，弃牌堆洗匀后接着用。有人达到 30 分时游戏结束（房主也可以随时在右上角 ⋯ 提前结算）。</li>
+      </ol></details>`;
+  }
+
+  function homeHTML() {
+    const last = store.get('dw_last');
+    const params = new URLSearchParams(location.search);
+    const room = (params.get('room') || '').toUpperCase();
+    const name = store.get('dw_name') || '';
+    const canRejoin = last && last.code && Date.now() - (last.t || 0) < 1000 * 60 * 60 * 12;
+    return `<div class="home">
+      <div class="logo"><img src="${Cards.back}" alt=""><h1>梦语</h1><p>一个靠想象力讲故事、猜图的派对游戏 · 3–6 人</p></div>
+      ${status ? `<div class="status">${esc(status)}</div>` : ''}
+      <section class="panel">
+        <label>你的名字<input id="name" maxlength="12" value="${esc(name)}" placeholder="例如：小明" autocomplete="off"></label>
+        ${room ? `<button class="btn" data-act="join">加入房间 ${esc(room)}</button><input id="code" type="hidden" value="${esc(room)}">`
+        : `<div class="joinrow"><input id="code" maxlength="4" placeholder="房间号" autocomplete="off" autocapitalize="characters"><button class="btn" data-act="join">加入</button></div>
+           <div class="or">或者</div><button class="btn ghost" data-act="create">创建新房间（我当房主）</button>`}
+        ${canRejoin ? `<button class="btn ghost" data-act="rejoin">回到上次的房间 ${esc(last.code)}${last.role === 'host' ? '（房主）' : ''}</button>` : ''}
+      </section>
+      <p class="muted small center">每个人用自己的手机打开本页即可。房主的页面请保持打开。<br><a href="gallery.html">浏览全部牌面</a></p>
+      ${rulesHTML()}
+    </div>`;
+  }
+
+  function getName() {
+    const n = ($('#name') && $('#name').value || '').trim();
+    if (!n) { toast('先写下你的名字'); $('#name') && $('#name').focus(); return null; }
+    store.set('dw_name', n);
+    return n;
+  }
+  function bindHome() {
+    const c = $('#code');
+    if (c && c.type !== 'hidden') c.addEventListener('input', () => { c.value = c.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
+  }
+
+  // ---------- 事件 ----------
+  document.addEventListener('click', e => {
+    const cardEl = e.target.closest('[data-card]');
+    const actEl = e.target.closest('[data-act]');
+    if (cardEl && !e.target.closest('.modal')) {
+      const mode = cardEl.dataset.mode || 'zoom';
+      pick = { id: +cardEl.dataset.card, mode };
+      render();
+      return;
+    }
+    if (!actEl) return;
+    const a = actEl.dataset.act;
+    if (a === 'close') {
+      if (actEl.classList.contains('modal') && e.target !== actEl) return;
+      pick = null; render(); return;
+    }
+    switch (a) {
+      case 'create': { const n = getName(); if (n) { myId = rid(); startHost(n, null); } break; }
+      case 'join': {
+        const n = getName(); if (!n) break;
+        const cd = ($('#code').value || '').trim().toUpperCase();
+        if (cd.length !== 4) { toast('请输入 4 位房间号'); break; }
+        myId = rid(); startClient(n, cd);
+        break;
+      }
+      case 'rejoin': {
+        const last = store.get('dw_last');
+        myId = last.cid;
+        if (last.role === 'host') startHost(last.name, last.code); else startClient(last.name, last.code, last.cid);
+        break;
+      }
+      case 'start': act({ type: 'start' }); break;
+      case 'kick': act({ type: 'kick', id: actEl.dataset.id }); break;
+      case 'next': act({ type: 'next' }); break;
+      case 'restart': act({ type: 'restart' }); break;
+      case 'confirm': {
+        const { id, mode } = pick;
+        if (mode === 'tell') act({ type: 'tell', card: id, clue: ($('#clue').value || '').trim() });
+        else act({ type: mode, card: id });
+        pick = null; render();
+        break;
+      }
+      case 'share': share(); break;
+      case 'menu': menu(); break;
+      case 'leave': leave(); break;
+    }
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.id === 'clue') { e.preventDefault(); document.querySelector('[data-act="confirm"]').click(); }
+    if (e.key === 'Enter' && e.target.id === 'code') { e.preventDefault(); document.querySelector('[data-act="join"]').click(); }
+    if (e.key === 'Escape' && pick) { pick = null; render(); }
+  });
+
+  function share() {
+    const link = location.origin + location.pathname + '?room=' + code + (/[?&]local\b/.test(location.search) ? '&local' : '');
+    if (navigator.share) navigator.share({ title: '来玩梦语', text: '房间号 ' + code, url: link }).catch(() => { });
+    else if (navigator.clipboard) navigator.clipboard.writeText(link).then(() => toast('链接已复制'), () => prompt('复制这个链接：', link));
+    else prompt('复制这个链接：', link);
+  }
+  function menu() {
+    const isHost = role === 'host';
+    const choice = prompt((isHost && view.phase !== 'lobby' && view.phase !== 'end' ? '输入 1 提前结束本局\n' : '') + '输入 2 离开房间', '');
+    if (choice === '1' && isHost) { if (confirm('确定提前结束并结算？')) act({ type: 'endnow' }); }
+    else if (choice === '2') leave();
+  }
+
+  // 牌面装载失败：把原因写在页面上，不要静默换用别的牌面
+  function deckError(err) {
+    const msg = (err && err.message) || '未知错误';
+    $('#app').innerHTML = `<div class="home">
+      <div class="logo"><img src="${Cards.back}" alt=""><h1>牌面没装载成功</h1><p>这个游戏的牌面全部来自项目里的卡牌压缩包。</p></div>
+      <section class="panel"><p>${esc(msg)}</p>
+      <p class="muted small">请确认压缩包在 <code>cards/${'dreamword.zip'}</code>，并且是通过 http(s) 打开网页（不能双击 index.html）。放好后刷新页面。</p></section></div>`;
+  }
+
+  // ---------- 启动 ----------
+  window.addEventListener('beforeunload', e => { if (role === 'host' && view && view.phase !== 'lobby' && view.phase !== 'end') { e.preventDefault(); e.returnValue = ''; } });
+
+  Cards.init().then(() => {
+    const sess = store.get('dw_sess', sessionStorage);
+    if (sess && sess.code) {
+      myId = sess.cid;
+      if (sess.role === 'host') startHost(sess.name, sess.code);
+      else startClient(sess.name, sess.code, sess.cid);
+    } else render();
+    if (typeof Peer === 'undefined') toast('联机组件加载失败，请检查网络后刷新');
+  }).catch(deckError);
+})();
