@@ -9,7 +9,7 @@
   }
 
   function newState(code) {
-    return { code, phase: 'lobby', players: [], deck: [], discard: [], teller: 0, round: 0, clue: '', subs: {}, table: [], votes: {}, result: null, target: TARGET, deckSize: 84 };
+    return { code, phase: 'lobby', players: [], deck: [], discard: [], teller: 0, round: 0, clue: '', subs: {}, table: [], votes: {}, result: null, ready: {}, target: TARGET, deckSize: 84 };
   }
 
   function addPlayer(s, id, name) {
@@ -37,7 +37,7 @@
         s.discard = []; s.reshuffles = 0;
         s.players.forEach(p => { p.score = 0; p.hand = s.deck.splice(0, HAND); });
         s.teller = Math.floor(Math.random() * n);
-        s.round = 1; s.clue = ''; s.subs = {}; s.table = []; s.votes = {}; s.result = null;
+        s.round = 1; s.clue = ''; s.subs = {}; s.table = []; s.votes = {}; s.result = null; s.ready = {};
         s.phase = 'tell';
         return true;
       }
@@ -84,10 +84,15 @@
       }
       case 'next': {
         if (s.phase !== 'reveal') fail('现在不能进入下一轮');
+        // 每个人都要点一次「准备好了」，最后一个人点完才真正进入下一轮
+        s.ready = s.ready || {};
+        if (s.ready[pid]) fail('你已经准备好了');
+        s.ready[pid] = true;
+        if (Object.keys(s.ready).length < n) return true;
         // 本轮打出的牌进入弃牌堆
         s.discard = (s.discard || []).concat(s.table);
         s.table = [];
-        if (s.players.some(p => p.score >= s.target)) { s.phase = 'end'; return true; }
+        if (s.players.some(p => p.score >= s.target)) { s.ready = {}; s.phase = 'end'; return true; }
         // 牌堆不够补牌时，把弃牌堆洗匀后放到牌堆底下继续
         if (s.deck.length < n) {
           s.deck = s.deck.concat(shuffle(s.discard));
@@ -96,20 +101,21 @@
         }
         s.players.forEach(p => { if (s.deck.length) p.hand.push(s.deck.shift()); });
         s.teller = (s.teller + 1) % n;
-        s.round++; s.clue = ''; s.subs = {}; s.table = []; s.votes = {}; s.result = null;
+        s.round++; s.clue = ''; s.subs = {}; s.table = []; s.votes = {}; s.result = null; s.ready = {};
         s.phase = 'tell';
         return true;
       }
       case 'endnow': {
         if (pi !== 0) fail('只有房主可以结束游戏');
         if (s.phase === 'lobby') fail('游戏还没开始');
+        s.ready = {};
         s.phase = 'end';
         return true;
       }
       case 'restart': {
         if (s.phase !== 'end') fail('游戏还没结束');
         if (pi !== 0) fail('只有房主可以重新开始');
-        s.phase = 'lobby'; s.round = 0; s.result = null; s.subs = {}; s.votes = {}; s.table = []; s.clue = '';
+        s.phase = 'lobby'; s.round = 0; s.result = null; s.subs = {}; s.votes = {}; s.table = []; s.clue = ''; s.ready = {};
         s.players.forEach(p => { p.score = 0; p.hand = []; });
         return true;
       }
@@ -134,6 +140,7 @@
     }
     s.players.forEach(p => { p.score += delta[p.id]; });
     s.result = { delta, tellerId, tellerCard, owner, votes: { ...s.votes }, allOrNone, nCorrect: correct.length };
+    s.ready = {};
     s.phase = 'reveal';
   }
 
@@ -148,7 +155,9 @@
       deckLeft: s.deck.length, discardLeft: (s.discard || []).length, reshuffles: s.reshuffles || 0, target: s.target,
       players: s.players.map(p => ({
         id: p.id, name: p.name, score: p.score, online: p.online,
-        done: s.phase === 'submit' ? s.subs[p.id] != null : s.phase === 'vote' ? s.votes[p.id] != null || p.id === tellerId : false,
+        done: s.phase === 'submit' ? s.subs[p.id] != null
+          : s.phase === 'vote' ? s.votes[p.id] != null || p.id === tellerId
+          : s.phase === 'reveal' ? !!(s.ready && s.ready[p.id]) : false,
       })),
       table: (s.phase === 'vote' || show) ? s.table : [],
       mySub: s.subs[pid] != null ? s.subs[pid] : null,

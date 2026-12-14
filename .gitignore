@@ -1,0 +1,13 @@
+# 只保留在本地、不随仓库上传
+README.md
+.cards-password
+
+# 明文卡包（线上由 GitHub Actions 用 Secret 解密生成，见 scripts/build-site.sh）
+cards/dreamword.zip
+cards/*.tmp
+
+# 本地构建产物
+_site/
+
+# macOS
+.DS_Store
