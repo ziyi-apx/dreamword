@@ -7,9 +7,9 @@ h1{font-size:20px;font-weight:600}a{color:#e8c872}
 figure{margin:0}img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;display:block;box-shadow:0 4px 14px #0008}
 figcaption{font-size:12px;opacity:.6;text-align:center;margin-top:4px}</style></head>
 <body><h1>全部牌面 <small id="n"></small> · <a href="./">返回游戏</a></h1><div class="g" id="g"></div>
-<script src="js/jszip.min.js"></script>
-<script src="js/cards.js?v=9"></script>
-<script>Cards.init().then(()=>{document.getElementById('n').textContent='（'+Cards.COUNT+' 张 · '+Cards.zipName+'）';
+<script src="js/game.js?v=10"></script>
+<script src="js/cards.js?v=10"></script>
+<script>Cards.init().then(()=>{document.getElementById('n').textContent='（'+Cards.COUNT+' 张 · 每局随机 '+Game.PLAYSET+' 张）';
 const g=document.getElementById('g');for(let i=0;i<Cards.COUNT;i++){g.insertAdjacentHTML('beforeend',`<figure><img loading="lazy" src="${Cards.url(i)}"><figcaption>#${i+1}</figcaption></figure>`)}})
 .catch(e=>{document.getElementById('n').textContent='（牌面读取失败：'+(e&&e.message)+'）';});</script>
 </body></html>

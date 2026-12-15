@@ -311,10 +311,10 @@
   }
 
   function deckHTML(v, isHost) {
-    const desc = `项目卡包 ${esc(Cards.zipName || 'cards/dreamword.zip')} · ${v.deckSize} 张`;
-    const html = `<div class="deck"><span class="muted">牌面</span> ${desc}`;
+    const desc = `项目卡包 · 共 ${v.deckSize} 张 · 每局随机抽 ${v.playSize} 张`;
+    const html = `<div class="deck"><span class="muted">牌面</span> ${esc(desc)}`;
     if (!isHost) return html + '</div>';
-    return html + `<p class="muted small">所有牌面都来自项目里的卡牌压缩包，开始游戏后不能更换。想换牌请替换 <code>cards/${esc(Cards.zipName || 'dreamword.zip')}</code> 后刷新。</p></div>`;
+    return html + `<p class="muted small">每局开始时从全部牌面里随机抽 ${v.playSize} 张来玩；开始游戏后不能更换。想换牌请替换项目里的加密卡包（见 README）。</p></div>`;
   }
 
   function handHTML(mode) {
@@ -335,7 +335,7 @@
   function rulesHTML() {
     return `<details class="panel rules"><summary>游戏规则</summary>
       <ol>
-        <li>每人 6 张手牌，大家轮流当<b>讲述者</b>。</li>
+        <li>每局从全部牌面里随机抽 ${Game.PLAYSET} 张；每人 6 张手牌，大家轮流当<b>讲述者</b>。</li>
         <li>讲述者从手牌选一张，说出一句提示（词语、句子、歌名、声音都行），不要太直白也不要太隐晦。</li>
         <li>其他人从自己手牌中各选一张最符合提示的牌交出去。</li>
         <li>所有牌打乱后亮出，除讲述者外每人投票猜哪张是讲述者的牌（不能投自己的）。</li>
@@ -449,7 +449,7 @@
     $('#app').innerHTML = `<div class="home">
       <div class="logo"><img src="${Cards.back}" alt=""><h1>牌面没装载成功</h1><p>这个游戏的牌面全部来自项目里的卡牌压缩包。</p></div>
       <section class="panel"><p>${esc(msg)}</p>
-      <p class="muted small">请确认压缩包在 <code>cards/${'dreamword.zip'}</code>，并且是通过 http(s) 打开网页（不能双击 index.html）。放好后刷新页面。</p></section></div>`;
+      <p class="muted small">请确认站点已生成 <code>cards/manifest.json</code>（本地运行 <code>bash scripts/dev.sh</code>，部署时由 GitHub Actions 生成），并且是通过 http(s) 打开网页（不能双击 index.html）。放好后刷新页面。</p></section></div>`;
   }
 
   // ---------- 启动 ----------

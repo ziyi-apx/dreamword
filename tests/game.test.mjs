@@ -140,4 +140,45 @@ test('viewFor 会标出谁准备好了', () => {
   assert.equal(v.players.find(p => p.id === 'p0').done, false);
 });
 
+console.log('\n每局牌池');
+test('每局从全部牌面里随机抽 100 张', () => {
+  const s = Game.newState('TEST');
+  for (let i = 0; i < 4; i++) Game.addPlayer(s, 'p' + i, 'P' + i);
+  s.deckSize = 840;
+  Game.apply(s, 'p0', { type: 'start' });
+
+  assert.equal(Game.PLAYSET, 100);
+  assert.equal(s.playSize, 100);
+  const used = [...s.players.flatMap(p => p.hand), ...s.deck];
+  assert.equal(new Set(used).size, 100, '本局用到的牌正好 100 张且不重复');
+  assert.equal(used.length, 100);
+  assert.equal(s.deck.length, 100 - 4 * 6, '发完手牌后牌堆剩 76 张');
+  assert(used.every(x => x >= 0 && x < 840), '选出的牌都在全部牌面范围内');
+});
+
+test('全部牌面不足 100 张时就用全部', () => {
+  const s = setup(3); // 默认 deckSize 84
+  assert.equal(s.playSize, 84);
+  assert.equal(s.deck.length, 84 - 3 * 6);
+});
+
+test('每局随机换一批 100 张', () => {
+  const orig = Math.random;
+  let seed = 12345;
+  Math.random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  try {
+    const pick = () => {
+      const s = Game.newState('T');
+      for (let i = 0; i < 4; i++) Game.addPlayer(s, 'p' + i, 'P' + i);
+      s.deckSize = 839;
+      Game.apply(s, 'p0', { type: 'start' });
+      return [...s.players.flatMap(p => p.hand), ...s.deck].sort((a, b) => a - b).join(',');
+    };
+    const a = pick(), b = pick();
+    assert.notEqual(a, b, '两局抽到的 100 张不同');
+  } finally {
+    Math.random = orig;
+  }
+});
+
 console.log(`\nOK ${n} 项测试全部通过`);

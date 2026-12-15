@@ -34,7 +34,7 @@ COUNT="$(find "$TMP" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.p
 
 TARGET="$PWD/cards/dreamword.7z"
 rm -f "$TARGET" "$PWD/cards/dreamword.zip"
-( cd "$TMP" && "$SEVENZIP" a -t7z -mhe=on -mx=9 -p"$PASS" "$TARGET" . >/dev/null )
+( cd "$TMP" && "$SEVENZIP" a -t7z -mhe=on -mx=5 -p"$PASS" "$TARGET" . >/dev/null )
 
 # 校验 1：密码对，能完整测试通过
 "$SEVENZIP" t -p"$PASS" "$TARGET" >/dev/null || { echo '加密后校验失败（密码对但测试不通过）' >&2; exit 1; }

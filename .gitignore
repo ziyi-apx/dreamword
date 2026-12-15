@@ -2,8 +2,11 @@
 README.md
 .cards-password
 
-# 明文卡包源（本地用来重新加密；仓库里只有加密的 cards/dreamword.zip）
+# 明文卡包源（本地用来重新加密；仓库里只有加密的 cards/dreamword.7z）
 cards/dreamword.plain.zip
+
+# 额外的原始牌面素材（本地合并用，不上传）
+new_cards.zip
 
 # 本地构建产物
 _site/

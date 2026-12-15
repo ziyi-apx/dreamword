@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 组装要发布的站点：用 7z 密码解开 cards/dreamword.7z，
-# 把图片重新打成一个**明文 zip** 放进 _site/（浏览器不会解密，只认明文 zip）。
+# 把牌面摊成 _site/cards/001.jpg … 并生成 cards/manifest.json（浏览器只按需加载看到的牌）。
 # GitHub Actions 里由 .github/workflows/deploy.yml 调用；本地预览/测试也用它。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,18 +26,40 @@ if ! "$SEVENZIP" x -y "-p$PASS" "-o$TMP" cards/dreamword.7z >/dev/null 2>&1; the
   echo '解密失败：CARDS_PASSWORD 不对，或 cards/dreamword.7z 损坏' >&2
   exit 1
 fi
-COUNT="$(find "$TMP" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.avif' \) | wc -l | tr -d ' ')"
-[ "$COUNT" -ge 36 ] || { echo "解出来的图片只有 $COUNT 张，至少需要 36 张" >&2; exit 1; }
 
 rm -rf "$OUT"
 mkdir -p "$OUT/cards"
 OUT_CARDS="$(cd "$OUT/cards" && pwd)"
-( cd "$TMP" && zip -q -r -X "$OUT_CARDS/dreamword.zip" . -x '.*' '*/.*' '__MACOSX/*' )
-python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; assert len(z.namelist()) >= 36' "$OUT/cards/dreamword.zip" \
-  || { echo '生成的明文卡包校验失败' >&2; exit 1; }
+
+COUNT="$(python3 - "$TMP" "$OUT_CARDS" <<'PY'
+import json, os, re, shutil, sys
+src, dst = sys.argv[1], sys.argv[2]
+exts = {'.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif'}
+nat = lambda s: [int(t) if t.isdigit() else t.lower() for t in re.split(r'(\d+)', s)]
+files = []
+for root, dirs, names in os.walk(src):
+    dirs.sort(key=nat)
+    for n in names:
+        if n.startswith('.') or os.path.splitext(n)[1].lower() not in exts:
+            continue
+        files.append(os.path.relpath(os.path.join(root, n), src))
+files.sort(key=nat)
+if len(files) < 36:
+    sys.stderr.write(f'解出来的图片只有 {len(files)} 张，至少需要 36 张\n')
+    sys.exit(1)
+manifest = []
+for i, rel in enumerate(files, 1):
+    name = f"{i:03d}{os.path.splitext(rel)[1].lower()}"
+    shutil.copyfile(os.path.join(src, rel), os.path.join(dst, name))
+    manifest.append(name)
+with open(os.path.join(dst, 'manifest.json'), 'w', encoding='utf-8') as f:
+    json.dump({'files': manifest}, f, ensure_ascii=False)
+print(len(manifest))
+PY
+)"
 
 cp index.html gallery.html "$OUT"/
 cp -R css js "$OUT"/
 cp .nojekyll "$OUT"/
 
-echo "站点已生成到 $OUT/（$COUNT 张牌，卡包在站点里是明文，仅 _site 内存在）"
+echo "站点已生成到 $OUT/（$COUNT 张牌，_site/cards/ 下按需加载）"
