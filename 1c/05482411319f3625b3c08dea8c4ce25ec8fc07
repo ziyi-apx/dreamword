@@ -1,0 +1,28 @@
+.gitignore
+  h_0992937d83b553 14-16
+css/style.css
+  h_0992937d83b553 96-97
+gallery.html
+  h_0992937d83b553 7-8,14,16,26-33
+index.html
+  h_0992937d83b553 8,14-17
+js/app.js
+  h_0992937d83b553 327-331,333
+js/cards.js
+  h_0992937d83b553 30
+scripts/build-site.sh
+  h_0992937d83b553 68,101-108
+scripts/encrypt-cards.sh
+  h_0992937d83b553 64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1c05482411319f3625b3c08dea8c4ce25ec8fc07",
+  "prompts": {},
+  "humans": {
+    "h_0992937d83b553": {
+      "author": "ziyi-apx <a_crazy_czy@163.com>"
+    }
+  }
+}
