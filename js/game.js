@@ -1,7 +1,7 @@
 /* 纯游戏规则（只在房主设备上运行，房主是权威） */
 (function () {
   'use strict';
-  const HAND = 6, MIN = 3, MAX = 6, TARGET = 30, PLAYSET = 100;
+  const HAND = 6, MIN = 3, MAX = 6, TARGET = 30;
 
   function shuffle(a) {
     for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -9,7 +9,7 @@
   }
 
   function newState(code) {
-    return { code, phase: 'lobby', players: [], deck: [], discard: [], teller: 0, round: 0, clue: '', subs: {}, table: [], votes: {}, result: null, ready: {}, target: TARGET, deckSize: 84, playSize: PLAYSET };
+    return { code, phase: 'lobby', players: [], deck: [], discard: [], teller: 0, round: 0, clue: '', subs: {}, table: [], votes: {}, result: null, ready: {}, target: TARGET, deckSize: 84, packId: null };
   }
 
   function addPlayer(s, id, name) {
@@ -33,9 +33,8 @@
         if (s.phase !== 'lobby') fail('游戏已经开始');
         if (pi !== 0) fail('只有房主可以开始');
         if (n < MIN || n > MAX) fail(`需要 ${MIN}-${MAX} 名玩家`);
-        // 每局从全部牌面里随机抽 PLAYSET 张来玩（牌不足时全用）
-        s.playSize = Math.min(PLAYSET, s.deckSize);
-        s.deck = shuffle(Array.from({ length: s.deckSize }, (_, i) => i)).slice(0, s.playSize);
+        // 只用这一局所选牌包里的全部牌
+        s.deck = shuffle(Array.from({ length: s.deckSize }, (_, i) => i));
         s.discard = []; s.reshuffles = 0;
         s.players.forEach(p => { p.score = 0; p.hand = s.deck.splice(0, HAND); });
         s.teller = Math.floor(Math.random() * n);
@@ -156,7 +155,7 @@
     return {
       code: s.code, phase: s.phase, round: s.round, clue: s.phase === 'tell' ? '' : s.clue,
       tellerId, me: pid, hostId: s.players[0] && s.players[0].id,
-      hand: me ? me.hand : [], deckSize: s.deckSize, playSize: s.playSize || Math.min(PLAYSET, s.deckSize),
+      hand: me ? me.hand : [], deckSize: s.deckSize, packId: s.packId || null,
       deckLeft: s.deck.length, discardLeft: (s.discard || []).length, reshuffles: s.reshuffles || 0, target: s.target,
       players: s.players.map(p => ({
         id: p.id, name: p.name, score: p.score, online: p.online,
@@ -171,5 +170,5 @@
     };
   }
 
-  window.Game = { HAND, MIN, MAX, PLAYSET, newState, addPlayer, apply, viewFor };
+  window.Game = { HAND, MIN, MAX, newState, addPlayer, apply, viewFor };
 })();

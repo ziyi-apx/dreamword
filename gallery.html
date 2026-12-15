@@ -3,13 +3,28 @@
 <title>梦语 · 全部牌面</title>
 <style>body{margin:0;background:#160d27;color:#eee;font-family:system-ui,sans-serif;padding:16px}
 h1{font-size:20px;font-weight:600}a{color:#e8c872}
+.pick{margin:12px 0}select{font:inherit;padding:8px 10px;border-radius:10px;background:#261a44;color:#eee;border:1px solid #3d2d66}
 .g{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
 figure{margin:0}img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;display:block;box-shadow:0 4px 14px #0008}
 figcaption{font-size:12px;opacity:.6;text-align:center;margin-top:4px}</style></head>
-<body><h1>全部牌面 <small id="n"></small> · <a href="./">返回游戏</a></h1><div class="g" id="g"></div>
-<script src="js/game.js?v=10"></script>
-<script src="js/cards.js?v=10"></script>
-<script>Cards.init().then(()=>{document.getElementById('n').textContent='（'+Cards.COUNT+' 张 · 每局随机 '+Game.PLAYSET+' 张）';
-const g=document.getElementById('g');for(let i=0;i<Cards.COUNT;i++){g.insertAdjacentHTML('beforeend',`<figure><img loading="lazy" src="${Cards.url(i)}"><figcaption>#${i+1}</figcaption></figure>`)}})
-.catch(e=>{document.getElementById('n').textContent='（牌面读取失败：'+(e&&e.message)+'）';});</script>
+<body><h1>全部牌面 <small id="n"></small> · <a href="./">返回游戏</a></h1>
+<p class="pick">牌包：<select id="pack"></select></p>
+<div class="g" id="g"></div>
+<script src="js/cards.js?v=11"></script>
+<script>
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+Cards.init().then(() => {
+  const sel = document.getElementById('pack');
+  sel.innerHTML = Cards.packs.map(p => `<option value="${esc(p.id)}">${esc(p.name)}（${p.files.length} 张）</option>`).join('');
+  const draw = () => {
+    const pack = Cards.packs.find(p => p.id === sel.value) || Cards.packs[0];
+    Cards.usePack(pack.id);
+    document.getElementById('n').textContent = `（${pack.name} · ${pack.files.length} 张）`;
+    const g = document.getElementById('g'); g.innerHTML = '';
+    for (let i = 0; i < pack.files.length; i++) g.insertAdjacentHTML('beforeend', `<figure><img loading="lazy" src="${Cards.url(i)}"><figcaption>#${i + 1}</figcaption></figure>`);
+  };
+  sel.addEventListener('change', draw);
+  draw();
+}).catch(e => { document.getElementById('n').textContent = '（牌面读取失败：' + (e && e.message) + '）'; });
+</script>
 </body></html>

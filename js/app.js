@@ -51,10 +51,20 @@
       hostState = Game.newState(code);
       Game.addPlayer(hostState, myId, name);
     }
-    // 牌面只有一种来源：项目里的卡牌压缩包
-    hostState.deckSize = Cards.COUNT;
+    // 牌面只来自项目里的加密卡包；开房时选一个牌包
+    if (!hostState.packId || !Cards.pack(hostState.packId)) hostState.packId = Cards.packs[0].id;
+    hostState.deckSize = Cards.usePack(hostState.packId);
     status = '正在创建房间…'; render();
     openHostPeer(name, restoreCode, attempt);
+  }
+
+  function setHostPack(id) {
+    if (!hostState || hostState.phase !== 'lobby') return;
+    const pack = Cards.pack(id);
+    if (!pack) return;
+    hostState.packId = pack.id;
+    hostState.deckSize = Cards.usePack(pack.id);
+    saveHost(); broadcast();
   }
 
   function openHostPeer(name, restoreCode, attempt) {
@@ -204,6 +214,7 @@
   function setView(v) {
     const prevPhase = view && view.phase;
     view = v;
+    if (v.packId) Cards.usePack(v.packId);
     if (prevPhase !== v.phase) pick = null;
     render();
   }
@@ -223,12 +234,13 @@
 
   function topbar() {
     const v = view;
+    const packName = (Cards.pack(v.packId) || {}).name || '';
     const chips = v.players.map(p => {
       const cls = [p.id === v.me ? 'me' : '', p.id === v.tellerId && v.phase !== 'lobby' && v.phase !== 'end' ? 'teller' : '', p.done ? 'done' : '', p.online ? '' : 'off'].join(' ');
       return `<div class="chip ${cls}"><span class="nm">${p.id === v.tellerId && v.phase !== 'lobby' && v.phase !== 'end' ? '🪶 ' : ''}${esc(p.name)}</span>${v.phase === 'lobby' ? '' : `<b>${p.score}</b>`}${p.done ? '<i>✓</i>' : ''}</div>`;
     }).join('');
     return `<header><div class="row"><div class="room">房间 <b>${esc(v.code)}</b> <button class="link" data-act="share">分享</button></div>
-      <div class="meta">${v.phase !== 'lobby' ? `第 ${v.round} 轮 · 牌堆 ${v.deckLeft} · 弃牌 ${v.discardLeft || 0}` : ''} <button class="link" data-act="menu">⋯</button></div></div>
+      <div class="meta">${v.phase !== 'lobby' ? `第 ${v.round} 轮 · 牌堆 ${v.deckLeft} · 弃牌 ${v.discardLeft || 0}${packName ? ' · ' + esc(packName) : ''}` : ''} <button class="link" data-act="menu">⋯</button></div></div>
       <div class="chips">${chips}</div></header>`;
   }
 
@@ -311,10 +323,11 @@
   }
 
   function deckHTML(v, isHost) {
-    const desc = `项目卡包 · 共 ${v.deckSize} 张 · 每局随机抽 ${v.playSize} 张`;
-    const html = `<div class="deck"><span class="muted">牌面</span> ${esc(desc)}`;
-    if (!isHost) return html + '</div>';
-    return html + `<p class="muted small">每局开始时从全部牌面里随机抽 ${v.playSize} 张来玩；开始游戏后不能更换。想换牌请替换项目里的加密卡包（见 README）。</p></div>`;
+    const pack = Cards.pack(v.packId);
+    if (!isHost) return `<div class="deck"><span class="muted">牌面</span> ${esc(pack ? pack.name : '')} · ${v.deckSize} 张</div>`;
+    const opts = Cards.packs.map(p => `<option value="${esc(p.id)}"${p.id === v.packId ? ' selected' : ''}>${esc(p.name)}（${p.files.length} 张）</option>`).join('');
+    return `<div class="deck"><label class="deckpick"><span class="muted">牌面</span><select data-pack-select>${opts}</select></label>
+      <p class="muted small">开房时按扩展包名字选一个牌包，本局只玩这个包里的牌；开始游戏后不能更换。想换牌请替换项目里的加密卡包（见 README）。</p></div>`;
   }
 
   function handHTML(mode) {
@@ -335,7 +348,7 @@
   function rulesHTML() {
     return `<details class="panel rules"><summary>游戏规则</summary>
       <ol>
-        <li>每局从全部牌面里随机抽 ${Game.PLAYSET} 张；每人 6 张手牌，大家轮流当<b>讲述者</b>。</li>
+        <li>房主开房时选一个牌包，本局只玩这个包里的牌；每人 6 张手牌，大家轮流当<b>讲述者</b>。</li>
         <li>讲述者从手牌选一张，说出一句提示（词语、句子、歌名、声音都行），不要太直白也不要太隐晦。</li>
         <li>其他人从自己手牌中各选一张最符合提示的牌交出去。</li>
         <li>所有牌打乱后亮出，除讲述者外每人投票猜哪张是讲述者的牌（不能投自己的）。</li>
@@ -423,6 +436,9 @@
       case 'menu': menu(); break;
       case 'leave': leave(); break;
     }
+  });
+  document.addEventListener('change', e => {
+    if (e.target.matches('[data-pack-select]') && role === 'host') setHostPack(e.target.value);
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Enter' && e.target.id === 'clue') { e.preventDefault(); document.querySelector('[data-act="confirm"]').click(); }
