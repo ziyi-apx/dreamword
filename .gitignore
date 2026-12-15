@@ -2,8 +2,11 @@
 README.md
 .cards-password
 
-# 明文卡包源（本地用来重新加密；仓库里只有加密的 cards/dreamword.7z）
+# 明文卡包源（本地用来重新加密；仓库里只有加密的 cards/packs/<id>.7z）
 cards/dreamword.plain.zip
+
+# 旧的合并 7z（已拆成 cards/packs/<id>.7z，不要再合并）
+cards/dreamword.7z
 
 # 额外的原始牌面素材（本地合并用，不上传）
 new_cards.zip

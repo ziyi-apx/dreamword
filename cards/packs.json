@@ -1,0 +1,44 @@
+{
+ "packs": [
+  {
+   "id": "base",
+   "name": "原始包"
+  },
+  {
+   "id": "quest",
+   "name": "02 Quest"
+  },
+  {
+   "id": "journey",
+   "name": "03 Journey"
+  },
+  {
+   "id": "origins",
+   "name": "04 Origins"
+  },
+  {
+   "id": "daydreams",
+   "name": "05 Daydreams"
+  },
+  {
+   "id": "memories",
+   "name": "06 Memories"
+  },
+  {
+   "id": "revelations",
+   "name": "07 Revelations"
+  },
+  {
+   "id": "harmonies",
+   "name": "08 Harmonies"
+  },
+  {
+   "id": "anniversary",
+   "name": "09 Anniversary"
+  },
+  {
+   "id": "mirrors",
+   "name": "10 Mirrors"
+  }
+ ]
+}

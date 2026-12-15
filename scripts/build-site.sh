@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 组装要发布的站点：用 7z 密码解开 cards/dreamword.7z，
-# 按牌包把牌面摊成 _site/cards/<包id>/001.jpg … 并生成 cards/manifest.json。
+# 组装要发布的站点：按 cards/packs.json 逐个用密码解开 cards/packs/<id>.7z，
+# 把牌面摊成 _site/cards/<id>/001.jpg … 并生成 cards/manifest.json。
 # GitHub Actions 里由 .github/workflows/deploy.yml 调用；本地预览/测试也用它。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -16,24 +16,47 @@ SEVENZIP="$(find_7z)" || { echo '找不到 7-Zip（7z/7zz），请安装后重�
 PASS="${CARDS_PASSWORD:-}"
 if [ -z "$PASS" ] && [ -f .cards-password ]; then PASS="$(tr -d '\r\n' < .cards-password)"; fi
 [ -n "$PASS" ] || { echo '缺少 CARDS_PASSWORD（线上来自 GitHub Secret CARDS_PASSWORD）' >&2; exit 1; }
-[ -f cards/dreamword.7z ] || { echo '找不到 cards/dreamword.7z' >&2; exit 1; }
+[ -f cards/packs.json ] || { echo '找不到 cards/packs.json' >&2; exit 1; }
+
+IDS="$(python3 - cards/packs.json <<'PY'
+import json, re, sys
+with open(sys.argv[1], encoding='utf-8') as f:
+    d = json.load(f)
+packs = d.get('packs') if isinstance(d, dict) else None
+if not isinstance(packs, list) or not packs:
+    sys.exit('cards/packs.json 里没有 packs 数组')
+ids = []
+for p in packs:
+    pid = str(p.get('id') or '')
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', pid):
+        sys.exit(f'牌包 id 不合法：{pid!r}')
+    ids.append(pid)
+print('\n'.join(ids))
+PY
+)"
 
 OUT="${SITE_DIR:-_site}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/packs"
 
-if ! "$SEVENZIP" x -y "-p$PASS" "-o$TMP" cards/dreamword.7z >/dev/null 2>&1; then
-  echo '解密失败：CARDS_PASSWORD 不对，或 cards/dreamword.7z 损坏' >&2
-  exit 1
-fi
+while IFS= read -r id; do
+  [ -n "$id" ] || continue
+  [ -f "cards/packs/$id.7z" ] || { echo "找不到牌包 cards/packs/$id.7z" >&2; exit 1; }
+  mkdir -p "$TMP/packs/$id"
+  if ! "$SEVENZIP" x -y "-p$PASS" "-o$TMP/packs/$id" "cards/packs/$id.7z" >/dev/null 2>&1; then
+    echo "解密牌包 $id 失败：CARDS_PASSWORD 不对，或 cards/packs/$id.7z 损坏" >&2
+    exit 1
+  fi
+done <<< "$IDS"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/cards"
 OUT_CARDS="$(cd "$OUT/cards" && pwd)"
 
-SUMMARY="$(python3 - "$TMP" "$OUT_CARDS" <<'PY'
+SUMMARY="$(python3 - "$TMP/packs" "$OUT_CARDS" cards/packs.json <<'PY'
 import json, os, re, shutil, sys
-src, dst = sys.argv[1], sys.argv[2]
+src, dst, meta_path = sys.argv[1], sys.argv[2], sys.argv[3]
 exts = {'.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif'}
 nat = lambda s: [int(t) if t.isdigit() else t.lower() for t in re.split(r'(\d+)', s)]
 
@@ -47,45 +70,32 @@ def list_images(d):
             out.append(os.path.relpath(os.path.join(root, n), d))
     return sorted(out, key=nat)
 
-meta = None
-packs_json = os.path.join(src, 'packs.json')
-if os.path.isfile(packs_json):
-    with open(packs_json, encoding='utf-8') as f:
-        meta = json.load(f)
-
-packs = []  # (id, name, base_dir, files)
-if isinstance(meta, dict) and isinstance(meta.get('packs'), list) and meta['packs']:
-    for p in meta['packs']:
-        pid = str(p.get('id') or '')
-        name = str(p.get('name') or pid)
-        if not re.fullmatch(r'[A-Za-z0-9_-]+', pid):
-            sys.stderr.write(f'牌包 id 不合法：{pid!r}\n')
-            sys.exit(1)
-        base = os.path.join(src, pid)
-        if not os.path.isdir(base):
-            sys.stderr.write(f'牌包 {name}（{pid}）找不到目录 {pid}/\n')
-            sys.exit(1)
-        files = list_images(base)
-        if len(files) < 36:
-            sys.stderr.write(f'牌包 {name} 只有 {len(files)} 张图片，至少需要 36 张\n')
-            sys.exit(1)
-        packs.append((pid, name, base, files))
-else:
-    files = list_images(src)
-    if len(files) < 36:
-        sys.stderr.write(f'只有 {len(files)} 张图片，至少需要 36 张\n')
-        sys.exit(1)
-    packs.append(('all', '全部牌面', src, files))
+with open(meta_path, encoding='utf-8') as f:
+    meta = json.load(f)
+packs = meta.get('packs') if isinstance(meta, dict) else None
+if not isinstance(packs, list) or not packs:
+    sys.stderr.write('cards/packs.json 里没有 packs 数组\n')
+    sys.exit(1)
 
 manifest = {'packs': []}
 total = 0
-for pid, name, base, files in packs:
+for p in packs:
+    pid = str(p.get('id') or '')
+    name = str(p.get('name') or pid)
+    d = os.path.join(src, pid)
+    if not os.path.isdir(d):
+        sys.stderr.write(f'牌包 {name}（{pid}）没有解出目录\n')
+        sys.exit(1)
+    files = list_images(d)
+    if len(files) < 36:
+        sys.stderr.write(f'牌包 {name} 只有 {len(files)} 张图片，至少需要 36 张\n')
+        sys.exit(1)
     outdir = os.path.join(dst, pid)
     os.makedirs(outdir, exist_ok=True)
     mfiles = []
     for i, rel in enumerate(files, 1):
         out_name = f"{i:03d}{os.path.splitext(rel)[1].lower()}"
-        shutil.copyfile(os.path.join(base, rel), os.path.join(outdir, out_name))
+        shutil.copyfile(os.path.join(d, rel), os.path.join(outdir, out_name))
         mfiles.append(out_name)
     manifest['packs'].append({'id': pid, 'name': name, 'files': mfiles})
     total += len(mfiles)

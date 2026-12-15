@@ -30,13 +30,21 @@ jobs:
             sudo apt-get install -y p7zip-full
           fi
 
-      # 防止误提交未加密的卡包：用错误密码测试，必须打不开
-      - name: 确认卡包已加密
+      # 防止误提交未加密的卡包：每个牌包都要用错误密码测试，必须打不开
+      - name: 确认每个牌包都已加密
         run: |
-          if 7z t -p"__definitely_wrong__" cards/dreamword.7z >/dev/null 2>&1; then
-            echo "cards/dreamword.7z 没有加密，拒绝部署" >&2
+          shopt -s nullglob
+          files=(cards/packs/*.7z)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "没有找到 cards/packs/*.7z" >&2
             exit 1
           fi
+          for f in "${files[@]}"; do
+            if 7z t -p"__definitely_wrong__" "$f" >/dev/null 2>&1; then
+              echo "$f 没有加密，拒绝部署" >&2
+              exit 1
+            fi
+          done
 
       # 用仓库 Secret CARDS_PASSWORD 解密卡包，并把站点文件组装到 _site/
       - name: 解密卡包并组装站点
