@@ -1,0 +1,19 @@
+scripts/build-site.sh
+  s_0350ff4e77b1f8::t_5c3358b108473b 2-3,19-36,41,43-51,57,59,73-78,82-92,98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "986c4a40941f181e3e41fe5dc6994eff81025bd2",
+  "prompts": {},
+  "sessions": {
+    "s_0350ff4e77b1f8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27837-b03b-7812-b7c7-841279c83b08",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "ziyi-apx <a_crazy_czy@163.com>"
+    }
+  }
+}
