@@ -1,0 +1,28 @@
+css/style.css
+  h_0992937d83b553 8-13
+gallery.html
+  h_0992937d83b553 6,10-29
+index.html
+  h_0992937d83b553 8,14-17
+js/app.js
+  h_0992937d83b553 54-56,61-69,217,237,243,326-330,351,440-442
+js/cards.js
+  h_0992937d83b553 2-3,21-32,34-46,53-60
+js/game.js
+  h_0992937d83b553 4,12,36-37,158,173
+scripts/build-site.sh
+  h_0992937d83b553 3,34,39-92,94-95,103
+tests/game.test.mjs
+  h_0992937d83b553 143-144,146-148,152-155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6dbe8a1c43c42197054e1b1fb72ffd32d12d0a71",
+  "prompts": {},
+  "humans": {
+    "h_0992937d83b553": {
+      "author": "ziyi-apx <a_crazy_czy@163.com>"
+    }
+  }
+}
