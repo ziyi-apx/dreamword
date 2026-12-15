@@ -11,6 +11,9 @@ cards/dreamword.7z
 # 额外的原始牌面素材（本地合并用，不上传）
 new_cards.zip
 
+# 选牌包界面的原始预览素材（已优化后放进加密牌包）
+preview.zip
+
 # 本地构建产物
 _site/
 

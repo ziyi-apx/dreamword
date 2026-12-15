@@ -61,7 +61,7 @@ while IFS= read -r id; do
   [ -n "$id" ] || continue
   DIR="$TMP/$id"
   [ -d "$DIR" ] || { echo "牌包 $id 没有目录 $id/" >&2; exit 1; }
-  COUNT="$(find "$DIR" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.avif' \) | wc -l | tr -d ' ')"
+  COUNT="$(find "$DIR" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.avif' \) ! -name 'preview.jpg' | wc -l | tr -d ' ')"
   [ "$COUNT" -ge 36 ] || { echo "牌包 $id 只有 $COUNT 张图片，至少需要 36 张" >&2; exit 1; }
 
   TARGET="$ROOT/$NEW/$id.7z"

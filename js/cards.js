@@ -27,6 +27,7 @@
       id: String(p.id),
       name: String(p.name || p.id),
       files: Array.isArray(p.files) ? p.files.slice() : [],
+      preview: typeof p.preview === 'string' ? p.preview : '',
     })).filter(p => p.id && p.files.length);
   }
 

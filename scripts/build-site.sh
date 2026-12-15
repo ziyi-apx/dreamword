@@ -65,7 +65,7 @@ def list_images(d):
     for root, dirs, names in os.walk(d):
         dirs.sort(key=nat)
         for n in names:
-            if n.startswith('.') or os.path.splitext(n)[1].lower() not in exts:
+            if n.startswith('.') or n == 'preview.jpg' or os.path.splitext(n)[1].lower() not in exts:
                 continue
             out.append(os.path.relpath(os.path.join(root, n), d))
     return sorted(out, key=nat)
@@ -98,6 +98,14 @@ for p in packs:
         shutil.copyfile(os.path.join(d, rel), os.path.join(outdir, out_name))
         mfiles.append(out_name)
     manifest['packs'].append({'id': pid, 'name': name, 'files': mfiles})
+    preview_src = os.path.join(d, 'preview.jpg')
+    preview_url = None
+    if os.path.isfile(preview_src):
+        previews_dir = os.path.join(os.path.dirname(dst), 'previews')
+        os.makedirs(previews_dir, exist_ok=True)
+        shutil.copyfile(preview_src, os.path.join(previews_dir, f'{pid}.jpg'))
+        preview_url = f'previews/{pid}.jpg'
+    manifest['packs'][-1]['preview'] = preview_url
     total += len(mfiles)
 
 with open(os.path.join(dst, 'manifest.json'), 'w', encoding='utf-8') as f:

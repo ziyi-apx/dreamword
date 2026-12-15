@@ -4,13 +4,16 @@
 <style>body{margin:0;background:#160d27;color:#eee;font-family:system-ui,sans-serif;padding:16px}
 h1{font-size:20px;font-weight:600}a{color:#e8c872}
 .pick{margin:12px 0}select{font:inherit;padding:8px 10px;border-radius:10px;background:#261a44;color:#eee;border:1px solid #3d2d66}
+.packpreview{display:block;max-width:240px;margin:12px 0;border-radius:12px;overflow:hidden;box-shadow:0 6px 18px #0008;border:1px solid #3d2d66}
+.packpreview img{display:block;width:100%;height:auto}
 .g{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
 figure{margin:0}img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;display:block;box-shadow:0 4px 14px #0008}
 figcaption{font-size:12px;opacity:.6;text-align:center;margin-top:4px}</style></head>
 <body><h1>全部牌面 <small id="n"></small> · <a href="./">返回游戏</a></h1>
 <p class="pick">牌包：<select id="pack"></select></p>
+<a id="packpreview" class="packpreview" target="_blank" rel="noopener" style="display:none"><img id="packpreview-img" alt=""></a>
 <div class="g" id="g"></div>
-<script src="js/cards.js?v=11"></script>
+<script src="js/cards.js?v=12"></script>
 <script>
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 Cards.init().then(() => {
@@ -20,6 +23,14 @@ Cards.init().then(() => {
     const pack = Cards.packs.find(p => p.id === sel.value) || Cards.packs[0];
     Cards.usePack(pack.id);
     document.getElementById('n').textContent = `（${pack.name} · ${pack.files.length} 张）`;
+    const link = document.getElementById('packpreview');
+    const img = document.getElementById('packpreview-img');
+    if (pack.preview) {
+      img.src = pack.preview; img.alt = pack.name + ' 预览';
+      link.href = pack.preview; link.style.display = 'block';
+    } else {
+      link.style.display = 'none';
+    }
     const g = document.getElementById('g'); g.innerHTML = '';
     for (let i = 0; i < pack.files.length; i++) g.insertAdjacentHTML('beforeend', `<figure><img loading="lazy" src="${Cards.url(i)}"><figcaption>#${i + 1}</figcaption></figure>`);
   };

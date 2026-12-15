@@ -324,9 +324,13 @@
 
   function deckHTML(v, isHost) {
     const pack = Cards.pack(v.packId);
-    if (!isHost) return `<div class="deck"><span class="muted">牌面</span> ${esc(pack ? pack.name : '')} · ${v.deckSize} 张</div>`;
+    const pname = pack ? pack.name : '';
+    const preview = pack && pack.preview
+      ? `<a class="packpreview" href="${esc(pack.preview)}" target="_blank" rel="noopener"><img src="${esc(pack.preview)}" alt="${esc(pname)} 牌包预览"></a>`
+      : '';
+    if (!isHost) return `<div class="deck"><span class="muted">牌面</span> ${esc(pname)} · ${v.deckSize} 张${preview}</div>`;
     const opts = Cards.packs.map(p => `<option value="${esc(p.id)}"${p.id === v.packId ? ' selected' : ''}>${esc(p.name)}（${p.files.length} 张）</option>`).join('');
-    return `<div class="deck"><label class="deckpick"><span class="muted">牌面</span><select data-pack-select>${opts}</select></label>
+    return `<div class="deck"><label class="deckpick"><span class="muted">牌面</span><select data-pack-select>${opts}</select></label>${preview}
       <p class="muted small">开房时按扩展包名字选一个牌包，本局只玩这个包里的牌；开始游戏后不能更换。想换牌请替换项目里的加密卡包（见 README）。</p></div>`;
   }
 
