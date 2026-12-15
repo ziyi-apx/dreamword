@@ -1,0 +1,30 @@
+.gitignore
+  h_0992937d83b553 5,8-10
+gallery.html
+  h_0992937d83b553 10-12
+index.html
+  h_0992937d83b553 8,14-17
+js/app.js
+  h_0992937d83b553 314-315,317,338,452
+js/cards.js
+  h_0992937d83b553 2-3,7,22-24,26-33
+js/game.js
+  h_0992937d83b553 4,12,36-38,159,174
+scripts/build-site.sh
+  h_0992937d83b553 3,33-59,65
+scripts/encrypt-cards.sh
+  h_0992937d83b553 37
+tests/game.test.mjs
+  h_0992937d83b553 143-183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4f2b7c1ed08701573232a070c8b15cfcd970f6d5",
+  "prompts": {},
+  "humans": {
+    "h_0992937d83b553": {
+      "author": "ziyi-apx <a_crazy_czy@163.com>"
+    }
+  }
+}
