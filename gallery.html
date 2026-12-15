@@ -4,16 +4,21 @@
 <style>body{margin:0;background:#160d27;color:#eee;font-family:system-ui,sans-serif;padding:16px}
 h1{font-size:20px;font-weight:600}a{color:#e8c872}
 .pick{margin:12px 0}select{font:inherit;padding:8px 10px;border-radius:10px;background:#261a44;color:#eee;border:1px solid #3d2d66}
-.packpreview{display:block;max-width:240px;margin:12px 0;border-radius:12px;overflow:hidden;box-shadow:0 6px 18px #0008;border:1px solid #3d2d66}
+.packpreview{display:block;max-width:240px;margin:12px 0;border-radius:12px;overflow:hidden;box-shadow:0 6px 18px #0008;border:1px solid #3d2d66;cursor:zoom-in}
 .packpreview img{display:block;width:100%;height:auto}
+.lightbox{position:fixed;inset:0;background:#0b0616e8;z-index:20;display:flex;align-items:center;justify-content:center;padding:12px}
+.lightbox[hidden]{display:none}
+.lightbox img{max-width:100%;max-height:86vh;width:auto;height:auto;border-radius:14px;box-shadow:0 10px 40px #000}
+.lightbox .close{position:absolute;top:14px;right:14px;padding:8px 14px;border-radius:10px;border:1px solid #3d2d66;background:#261a44;color:#eee;font:inherit}
 .g{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
 figure{margin:0}img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;display:block;box-shadow:0 4px 14px #0008}
 figcaption{font-size:12px;opacity:.6;text-align:center;margin-top:4px}</style></head>
 <body><h1>全部牌面 <small id="n"></small> · <a href="./">返回游戏</a></h1>
 <p class="pick">牌包：<select id="pack"></select></p>
-<a id="packpreview" class="packpreview" target="_blank" rel="noopener" style="display:none"><img id="packpreview-img" alt=""></a>
+<a id="packpreview" class="packpreview" title="点击放大" style="display:none"><img id="packpreview-img" alt=""></a>
 <div class="g" id="g"></div>
-<script src="js/cards.js?v=12"></script>
+<div id="lightbox" class="lightbox" hidden><img id="lightbox-img" alt=""><button id="lightbox-close" class="close">关闭</button></div>
+<script src="js/cards.js?v=13"></script>
 <script>
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 Cards.init().then(() => {
@@ -36,6 +41,18 @@ Cards.init().then(() => {
   };
   sel.addEventListener('change', draw);
   draw();
+  const lb = document.getElementById('lightbox');
+  const lbImg = document.getElementById('lightbox-img');
+  const link = document.getElementById('packpreview');
+  const previewImg = document.getElementById('packpreview-img');
+  link.addEventListener('click', e => {
+    if (!previewImg.src) return;
+    e.preventDefault();
+    lbImg.src = previewImg.src; lbImg.alt = previewImg.alt;
+    lb.hidden = false;
+  });
+  lb.addEventListener('click', e => { if (e.target === lb || e.target.id === 'lightbox-close') lb.hidden = true; });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') lb.hidden = true; });
 }).catch(e => { document.getElementById('n').textContent = '（牌面读取失败：' + (e && e.message) + '）'; });
 </script>
 </body></html>

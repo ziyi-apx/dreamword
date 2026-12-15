@@ -326,7 +326,7 @@
     const pack = Cards.pack(v.packId);
     const pname = pack ? pack.name : '';
     const preview = pack && pack.preview
-      ? `<a class="packpreview" href="${esc(pack.preview)}" target="_blank" rel="noopener"><img src="${esc(pack.preview)}" alt="${esc(pname)} 牌包预览"></a>`
+      ? `<a class="packpreview" href="${esc(pack.preview)}" data-pack-preview="${esc(pack.id)}" title="点击放大"><img src="${esc(pack.preview)}" alt="${esc(pname)} 牌包预览"></a>`
       : '';
     if (!isHost) return `<div class="deck"><span class="muted">牌面</span> ${esc(pname)} · ${v.deckSize} 张${preview}</div>`;
     const opts = Cards.packs.map(p => `<option value="${esc(p.id)}"${p.id === v.packId ? ' selected' : ''}>${esc(p.name)}（${p.files.length} 张）</option>`).join('');
@@ -341,6 +341,11 @@
 
   function modalHTML() {
     if (pick == null) return '';
+    if (pick.preview != null) {
+      const pack = Cards.pack(pick.preview);
+      if (!pack || !pack.preview) return '';
+      return `<div class="modal pmodal" data-act="close"><div class="pbox"><img src="${esc(pack.preview)}" alt="${esc(pack.name)} 牌包预览"><div class="mact"><span class="muted small">${esc(pack.name)} · ${pack.files.length} 张</span><button class="btn ghost" data-act="close">关闭</button></div></div></div>`;
+    }
     const { id, mode } = pick;
     let actions = '';
     if (mode === 'tell') actions = `<input id="clue" maxlength="80" placeholder="写下提示（可留空，直接说出来）" autocomplete="off"><button class="btn" data-act="confirm">就用这张，出牌！</button>`;
@@ -396,6 +401,13 @@
 
   // ---------- 事件 ----------
   document.addEventListener('click', e => {
+    const prevEl = e.target.closest('[data-pack-preview]');
+    if (prevEl) {
+      e.preventDefault();
+      pick = { preview: prevEl.dataset.packPreview };
+      render();
+      return;
+    }
     const cardEl = e.target.closest('[data-card]');
     const actEl = e.target.closest('[data-act]');
     if (cardEl && !e.target.closest('.modal')) {
