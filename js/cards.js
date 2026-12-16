@@ -32,19 +32,33 @@
   }
 
   const Cards = {
-    COUNT: 0, files: null, packs: [], packId: null, back: BACK,
+    COUNT: 0, packs: [], packId: null, packIds: [], entries: null, back: BACK,
     url(id) {
-      if (!Cards.files || !Cards.files[id] || !Cards.packId) return BACK;
-      return 'cards/' + encodeURIComponent(Cards.packId) + '/' + encodeURIComponent(Cards.files[id]);
+      const e = Cards.entries && Cards.entries[id];
+      if (!e) return BACK;
+      return 'cards/' + encodeURIComponent(e.pack) + '/' + encodeURIComponent(e.file);
     },
     pack(id) { return Cards.packs.find(p => p.id === id) || null; },
-    // 切换当前牌包；找不到就沿用当前/第一个
-    usePack(id) {
-      const p = Cards.packs.find(x => x.id === id) || Cards.packs.find(x => x.id === Cards.packId) || Cards.packs[0];
-      if (!p) return 0;
-      Cards.packId = p.id; Cards.files = p.files; Cards.COUNT = p.files.length;
+    // 选中 1 个或 2 个牌包（按传入顺序合并）；找不到就沿用当前/第一个
+    usePacks(ids) {
+      const list = [];
+      for (const id of (Array.isArray(ids) ? ids : [ids])) {
+        const p = Cards.packs.find(x => x.id === id);
+        if (p && !list.some(x => x.id === p.id)) list.push(p);
+      }
+      if (!list.length) {
+        const fb = Cards.packs.find(x => x.id === Cards.packId) || Cards.packs[0];
+        if (fb) list.push(fb);
+      }
+      const entries = [];
+      for (const p of list) for (const f of p.files) entries.push({ pack: p.id, file: f });
+      Cards.packIds = list.map(p => p.id);
+      Cards.packId = list.length ? list[0].id : null;
+      Cards.entries = entries;
+      Cards.COUNT = entries.length;
       return Cards.COUNT;
     },
+    usePack(id) { return Cards.usePacks([id]); },
     // 读取牌面清单；失败时抛出错误，由页面显示提示
     async init() {
       const res = await fetch(MANIFEST_URL, { cache: 'no-cache' });

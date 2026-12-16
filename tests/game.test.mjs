@@ -155,4 +155,13 @@ test('viewFor 会带上所选牌包 id', () => {
   assert.equal(Game.viewFor(s, 'p0').packId, 'quest');
 });
 
+test('viewFor 会带上可选的第二个牌包 id', () => {
+  const s = setup(3);
+  s.packId = 'base';
+  s.packId2 = 'quest';
+  const v = Game.viewFor(s, 'p0');
+  assert.equal(v.packId, 'base');
+  assert.equal(v.packId2, 'quest');
+});
+
 console.log(`\nOK ${n} 项测试全部通过`);

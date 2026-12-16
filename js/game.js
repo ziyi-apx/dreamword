@@ -9,7 +9,7 @@
   }
 
   function newState(code) {
-    return { code, phase: 'lobby', players: [], deck: [], discard: [], teller: 0, round: 0, clue: '', subs: {}, table: [], votes: {}, result: null, ready: {}, target: TARGET, deckSize: 84, packId: null };
+    return { code, phase: 'lobby', players: [], deck: [], discard: [], teller: 0, round: 0, clue: '', subs: {}, table: [], votes: {}, result: null, ready: {}, target: TARGET, deckSize: 84, packId: null, packId2: null };
   }
 
   function addPlayer(s, id, name) {
@@ -155,7 +155,7 @@
     return {
       code: s.code, phase: s.phase, round: s.round, clue: s.phase === 'tell' ? '' : s.clue,
       tellerId, me: pid, hostId: s.players[0] && s.players[0].id,
-      hand: me ? me.hand : [], deckSize: s.deckSize, packId: s.packId || null,
+      hand: me ? me.hand : [], deckSize: s.deckSize, packId: s.packId || null, packId2: s.packId2 || null,
       deckLeft: s.deck.length, discardLeft: (s.discard || []).length, reshuffles: s.reshuffles || 0, target: s.target,
       players: s.players.map(p => ({
         id: p.id, name: p.name, score: p.score, online: p.online,

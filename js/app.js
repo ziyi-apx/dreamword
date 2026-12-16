@@ -51,9 +51,10 @@
       hostState = Game.newState(code);
       Game.addPlayer(hostState, myId, name);
     }
-    // 牌面只来自项目里的加密卡包；开房时选一个牌包
+    // 牌面只来自项目里的加密卡包；开房时选一个主牌包，可选再混入一个
     if (!hostState.packId || !Cards.pack(hostState.packId)) hostState.packId = Cards.packs[0].id;
-    hostState.deckSize = Cards.usePack(hostState.packId);
+    if (hostState.packId2 === hostState.packId || !Cards.pack(hostState.packId2)) hostState.packId2 = null;
+    hostState.deckSize = Cards.usePacks([hostState.packId, hostState.packId2].filter(Boolean));
     status = '正在创建房间…'; render();
     openHostPeer(name, restoreCode, attempt);
   }
@@ -63,7 +64,19 @@
     const pack = Cards.pack(id);
     if (!pack) return;
     hostState.packId = pack.id;
-    hostState.deckSize = Cards.usePack(pack.id);
+    if (hostState.packId2 === pack.id) hostState.packId2 = null;
+    hostState.deckSize = Cards.usePacks([hostState.packId, hostState.packId2].filter(Boolean));
+    saveHost(); broadcast();
+  }
+
+  function setHostPack2(id) {
+    if (!hostState || hostState.phase !== 'lobby') return;
+    if (id === '') hostState.packId2 = null;
+    else {
+      if (id === hostState.packId || !Cards.pack(id)) return;
+      hostState.packId2 = id;
+    }
+    hostState.deckSize = Cards.usePacks([hostState.packId, hostState.packId2].filter(Boolean));
     saveHost(); broadcast();
   }
 
@@ -214,7 +227,7 @@
   function setView(v) {
     const prevPhase = view && view.phase;
     view = v;
-    if (v.packId) Cards.usePack(v.packId);
+    if (v.packId) Cards.usePacks([v.packId, v.packId2].filter(Boolean));
     if (prevPhase !== v.phase) pick = null;
     render();
   }
@@ -234,7 +247,7 @@
 
   function topbar() {
     const v = view;
-    const packName = (Cards.pack(v.packId) || {}).name || '';
+    const packName = packNames(v);
     const chips = v.players.map(p => {
       const cls = [p.id === v.me ? 'me' : '', p.id === v.tellerId && v.phase !== 'lobby' && v.phase !== 'end' ? 'teller' : '', p.done ? 'done' : '', p.online ? '' : 'off'].join(' ');
       return `<div class="chip ${cls}"><span class="nm">${p.id === v.tellerId && v.phase !== 'lobby' && v.phase !== 'end' ? '🪶 ' : ''}${esc(p.name)}</span>${v.phase === 'lobby' ? '' : `<b>${p.score}</b>`}${p.done ? '<i>✓</i>' : ''}</div>`;
@@ -322,16 +335,32 @@
     return '';
   }
 
+  function packNames(v) {
+    return [v.packId, v.packId2].filter(Boolean)
+      .map(id => { const p = Cards.pack(id); return p ? p.name : ''; })
+      .filter(Boolean).join(' + ');
+  }
+
+  function packPreviewHTML(pack) {
+    if (!pack || !pack.preview) return '';
+    return `<div class="packprev"><a class="packpreview" href="${esc(pack.preview)}" data-pack-preview="${esc(pack.id)}" title="点击放大"><img src="${esc(pack.preview)}" alt="${esc(pack.name)} 牌包预览"></a><div class="muted small">${esc(pack.name)}</div></div>`;
+  }
+
   function deckHTML(v, isHost) {
-    const pack = Cards.pack(v.packId);
-    const pname = pack ? pack.name : '';
-    const preview = pack && pack.preview
-      ? `<a class="packpreview" href="${esc(pack.preview)}" data-pack-preview="${esc(pack.id)}" title="点击放大"><img src="${esc(pack.preview)}" alt="${esc(pname)} 牌包预览"></a>`
-      : '';
-    if (!isHost) return `<div class="deck"><span class="muted">牌面</span> ${esc(pname)} · ${v.deckSize} 张${preview}</div>`;
-    const opts = Cards.packs.map(p => `<option value="${esc(p.id)}"${p.id === v.packId ? ' selected' : ''}>${esc(p.name)}（${p.files.length} 张）</option>`).join('');
-    return `<div class="deck"><label class="deckpick"><span class="muted">牌面</span><select data-pack-select>${opts}</select></label>${preview}
-      <p class="muted small">开房时按扩展包名字选一个牌包，本局只玩这个包里的牌；开始游戏后不能更换。想换牌请替换项目里的加密卡包（见 README）。</p></div>`;
+    const p1 = Cards.pack(v.packId);
+    const p2 = v.packId2 ? Cards.pack(v.packId2) : null;
+    const previews = [p1, p2].filter(Boolean).map(packPreviewHTML).join('');
+    const previewRow = previews ? `<div class="packpreviews">${previews}</div>` : '';
+    if (!isHost) return `<div class="deck"><span class="muted">牌面</span> ${esc(packNames(v))} · ${v.deckSize} 张${previewRow}</div>`;
+    const opts1 = Cards.packs.map(p => `<option value="${esc(p.id)}"${p.id === v.packId ? ' selected' : ''}>${esc(p.name)}（${p.files.length} 张）</option>`).join('');
+    const opts2 = `<option value="">（不混入）</option>` + Cards.packs
+      .filter(p => p.id !== v.packId)
+      .map(p => `<option value="${esc(p.id)}"${p.id === v.packId2 ? ' selected' : ''}>${esc(p.name)}（${p.files.length} 张）</option>`).join('');
+    return `<div class="deck">
+      <label class="deckpick"><span class="muted">牌面</span><select data-pack-select>${opts1}</select></label>
+      <label class="deckpick second"><span class="muted">再混入</span><select data-pack-select2>${opts2}</select></label>
+      ${previewRow}
+      <p class="muted small">开房时选一个主牌包，还可以再选一个牌包混进来（可留空）；本局会用所选牌包的全部牌，开始游戏后不能更换。想换牌请替换项目里的加密卡包（见 README）。</p></div>`;
   }
 
   function handHTML(mode) {
@@ -455,6 +484,7 @@
   });
   document.addEventListener('change', e => {
     if (e.target.matches('[data-pack-select]') && role === 'host') setHostPack(e.target.value);
+    if (e.target.matches('[data-pack-select2]') && role === 'host') setHostPack2(e.target.value);
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Enter' && e.target.id === 'clue') { e.preventDefault(); document.querySelector('[data-act="confirm"]').click(); }

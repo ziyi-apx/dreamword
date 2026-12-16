@@ -11,6 +11,7 @@ select option{background:#150c28;color:var(--text)}
 .deckpick{display:flex;align-items:center;gap:8px;margin:0}
 .deckpick .muted{flex:0 0 auto}
 .deckpick select{flex:1}
+.deckpick+.deckpick{margin-top:8px}
 label{display:block;color:var(--muted);font-size:14px;margin-bottom:12px}
 label input{margin-top:6px}
 a{color:var(--gold)}
@@ -99,4 +100,8 @@ header .room b{color:var(--gold);letter-spacing:2px;font-size:16px}
 .deck{margin:12px 0;padding:12px;border:1px dashed var(--line);border-radius:12px;font-size:14px}
 .packpreview{display:block;width:100%;max-width:240px;margin:12px auto 0;border-radius:12px;box-shadow:0 6px 18px #0008;border:1px solid var(--line);overflow:hidden}
 .packpreview img{display:block;width:100%;height:auto;border-radius:11px}
+.packpreviews{display:flex;gap:10px;justify-content:center;align-items:flex-start;margin-top:12px}
+.packprev{flex:1 1 0;min-width:0;max-width:240px}
+.packprev .packpreview{margin:0;max-width:none}
+.packprev .small{margin-top:4px;font-size:12px;text-align:center}
 .deck p{margin:8px 0 0}
