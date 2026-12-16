@@ -20,5 +20,8 @@ _site/
 # 本地 7-Zip 二进制（可选，脚本会自动查找 7z/7zz）
 .tools/
 
+# 本地 RTC/TURN 配置片段（含凭据，不要上传）
+.rtc-config-snippet
+
 # macOS
 .DS_Store

@@ -163,6 +163,26 @@ with open(path, 'w', encoding='utf-8') as f:
     f.write('window.DW_NET = ' + json.dumps(cfg, ensure_ascii=False) + ';\n')
 print('网络配置：TURN=' + ('是' if turn_urls else '否') + '，自定义信令=' + ('是' if host else '否'))
 PY
+elif [ -f .rtc-config-snippet ]; then
+  # 本地放 Metered 等给出的 RTC 配置片段（已被 .gitignore 忽略，不会上传）
+  OUT_JS="$(cd "$OUT/js" && pwd)"
+  command -v node >/dev/null 2>&1 || { echo '找到了 .rtc-config-snippet，但本机没有 node，无法解析' >&2; exit 1; }
+  node - .rtc-config-snippet "$OUT_JS/net-config.js" <<'NODE'
+const fs = require('fs');
+const vm = require('vm');
+const [srcPath, outPath] = process.argv.slice(2);
+const src = fs.readFileSync(srcPath, 'utf8');
+const ctx = { console };
+vm.createContext(ctx);
+vm.runInContext(src + '\n;globalThis.__iceServers = (typeof iceServers !== "undefined") ? iceServers : (globalThis.__iceServers || []);', ctx);
+const ice = ctx.__iceServers;
+if (!Array.isArray(ice) || !ice.length) {
+  console.error('snippet 里没有 iceServers 数组');
+  process.exit(1);
+}
+fs.writeFileSync(outPath, 'window.DW_NET = ' + JSON.stringify({ iceServers: ice }) + ';\n');
+console.log('网络配置：来自本地 .rtc-config-snippet（' + ice.length + ' 个 ICE 条目）');
+NODE
 else
   echo "网络配置：使用 js/net-config.js 默认值（STUN）"
 fi
