@@ -1,0 +1,26 @@
+.github/workflows/deploy.yml
+  h_0992937d83b553 53-61
+index.html
+  h_0992937d83b553 8,13-18
+js/app.js
+  h_0992937d83b553 18-36,45-47,65-105,108,112-114,151,153,161,163,172,199,231,234-238,241-245,249-256,266-269,280,282,285-286,293-303,316-317,320,619-625
+js/net-config.js
+  h_0992937d83b553 1-11
+js/peerjs.LICENSE.txt
+  h_0992937d83b553 1-22
+js/peerjs.min.js
+  h_0992937d83b553 1-8
+scripts/build-site.sh
+  h_0992937d83b553 121-169
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a320fa9f578afd0f6b368602d2416ede31c13964",
+  "prompts": {},
+  "humans": {
+    "h_0992937d83b553": {
+      "author": "ziyi-apx <a_crazy_czy@163.com>"
+    }
+  }
+}
