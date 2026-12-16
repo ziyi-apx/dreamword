@@ -15,6 +15,25 @@
   const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
   const genCode = () => Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
 
+  // ---------- 联机网络配置 ----------
+  // net-config.js 可以覆盖 ICE / 自定义 PeerServer（TURN 用于对称 NAT、跨运营商）。
+  const NET = (window.DW_NET && typeof window.DW_NET === 'object') ? window.DW_NET : {};
+  const ICE_SERVERS = Array.isArray(NET.iceServers) && NET.iceServers.length
+    ? NET.iceServers
+    : [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+  const PEER_OPTS = Object.assign({
+    debug: 1,
+    config: Object.assign({
+      iceServers: ICE_SERVERS,
+      iceCandidatePoolSize: 4,
+      bundlePolicy: 'max-bundle',
+      rtcpMuxPolicy: 'require',
+    }, NET.rtcConfig || {}),
+  }, NET.peerOptions || {});
+  const JOIN_RETRIES = 20;         // 进房首次找不到房主时最多重试 20 次（约 40 秒）
+  const JOIN_RETRY_MS = 2000;
+  const HB_MS = 6000, HB_TIMEOUT = 30000;
+
   // ---------- 运行时状态 ----------
   let peer = null, role = null, code = null, myId = null, myName = '';
   let hostState = null;            // 只有房主有
@@ -23,7 +42,9 @@
   let view = null;                 // 当前看到的画面
   let status = '';                 // 连接状态提示
   let pick = null;                 // 本地选中的牌（弹窗）
-  let retryTimer = null, everConnected = false;
+  let retryTimer = null, everConnected = false, peerReconnectTimer = null;
+  let joinTries = 0;
+  let hbTimer = null, hbLast = 0;
 
   function saveSession() {
     const sess = { role, code, cid: myId, name: myName };
@@ -41,11 +62,56 @@
     clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600);
   }
 
+  // ---------- 网络辅助 ----------
+  function stopHeartbeat() {
+    if (hbTimer) { clearInterval(hbTimer); hbTimer = null; }
+    hbLast = 0;
+  }
+  function startHeartbeat() {
+    stopHeartbeat();
+    hbLast = Date.now();
+    hbTimer = setInterval(() => {
+      if (role !== 'client' || !hostConn || !hostConn.open) return;
+      if (!document.hidden && Date.now() - hbLast > HB_TIMEOUT) {
+        status = '连接不稳定，正在重连…'; render();
+        stopHeartbeat();
+        try { hostConn.close(); } catch (e) { }
+        scheduleRetry(1000);
+        return;
+      }
+      try { hostConn.send({ t: 'ping' }); } catch (e) { }
+    }, HB_MS);
+  }
+  function reconnectPeerLater(ms) {
+    if (peerReconnectTimer) return;
+    peerReconnectTimer = setTimeout(() => {
+      peerReconnectTimer = null;
+      if (!peer || peer.destroyed) return;
+      if (peer.disconnected) {
+        try { peer.reconnect(); } catch (e) { reconnectPeerLater(2000); }
+      }
+    }, ms);
+  }
+  function nudgeNetwork() {
+    if (!role) return;
+    if (peer && !peer.destroyed && peer.disconnected) {
+      try { peer.reconnect(); } catch (e) { }
+    }
+    if (role === 'client' && peer && peer.open && (!hostConn || !hostConn.open)) connectHost();
+    if (role === 'host' && peer && peer.open) {
+      try { broadcast(); } catch (e) { }
+    }
+  }
+
   // ---------- 房主 ----------
   function startHost(name, restoreCode, attempt) {
+    if (typeof Peer === 'undefined') { toast('联机组件加载失败，请刷新页面'); return; }
     role = 'host'; myName = name;
     myId = myId || rid();
     code = restoreCode || genCode();
+    stopHeartbeat();
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    if (peerReconnectTimer) { clearTimeout(peerReconnectTimer); peerReconnectTimer = null; }
     if (restoreCode && !hostState) hostState = store.get('dw_host_' + code);
     if (!hostState) {
       hostState = Game.newState(code);
@@ -82,8 +148,9 @@
 
   function openHostPeer(name, restoreCode, attempt) {
     if (peer) peer.destroy();
-    peer = new Peer(PREFIX + code, { debug: 1 });
+    peer = new Peer(PREFIX + code, PEER_OPTS);
     peer.on('open', () => {
+      if (peerReconnectTimer) { clearTimeout(peerReconnectTimer); peerReconnectTimer = null; }
       status = ''; everConnected = true;
       saveSession(); saveHost(); broadcast();
     });
@@ -91,8 +158,9 @@
       conn.on('data', msg => onHostMsg(conn, msg));
       conn.on('close', () => onHostClose(conn));
       conn.on('error', () => onHostClose(conn));
+      conn.on('iceStateChanged', s => { if (s === 'failed' || s === 'closed') onHostClose(conn); });
     });
-    peer.on('disconnected', () => { status = '与信令服务器断开，重连中…'; render(); setTimeout(() => peer && !peer.destroyed && peer.reconnect(), 1500); });
+    peer.on('disconnected', () => { status = '与信令服务器断开，重连中…'; render(); reconnectPeerLater(1500); });
     peer.on('error', e => {
       if (e.type === 'unavailable-id') {
         if (restoreCode) {               // 刷新后旧 ID 还没释放，稍后重试
@@ -101,7 +169,7 @@
           else { status = ''; toast('无法恢复房间，请重新创建'); }
         } else { hostState = null; startHost(name, null); }
       } else if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error' || e.type === 'socket-closed') {
-        status = '网络有问题，重连中…'; render();
+        status = '网络有问题，重连中…'; render(); reconnectPeerLater(2000);
       } else if (e.type !== 'peer-unavailable') {
         console.warn(e); toast('连接错误：' + e.type);
       }
@@ -128,7 +196,7 @@
     } else if (msg.t === 'act' && conn.cid) {
       doAct(conn.cid, msg.a, err => conn.send({ t: 'err', msg: err }));
     } else if (msg.t === 'ping') {
-      conn.send({ t: 'pong' });
+      try { conn.send({ t: 'pong' }); } catch (e) { }
     }
   }
   function onHostClose(conn) {
@@ -160,17 +228,32 @@
 
   // ---------- 玩家 ----------
   function startClient(name, joinCode, cid) {
+    if (typeof Peer === 'undefined') { toast('联机组件加载失败，请刷新页面'); return; }
     role = 'client'; myName = name; code = joinCode.toUpperCase();
     myId = cid || myId || rid();
+    everConnected = false; joinTries = 0;
+    stopHeartbeat();
+    clearTimeout(retryTimer); retryTimer = null;
+    if (peerReconnectTimer) { clearTimeout(peerReconnectTimer); peerReconnectTimer = null; }
+    if (hostConn) { try { hostConn.close(); } catch (e) { } hostConn = null; }
     status = '正在连接房间 ' + code + '…'; render();
     if (peer) peer.destroy();
-    peer = new Peer({ debug: 1 });
-    peer.on('open', connectHost);
-    peer.on('disconnected', () => setTimeout(() => peer && !peer.destroyed && peer.reconnect(), 1500));
+    peer = new Peer(PEER_OPTS);
+    peer.on('open', () => {
+      if (!hostConn || !hostConn.open) connectHost();
+    });
+    peer.on('disconnected', () => { status = '与信令服务器断开，重连中…'; render(); reconnectPeerLater(1500); });
     peer.on('error', e => {
       if (e.type === 'peer-unavailable') {
         if (everConnected) { status = '房主暂时离线，等待重连…'; render(); scheduleRetry(3000); }
-        else { status = ''; peer.destroy(); peer = null; role = null; clearSession(); render(); toast('找不到房间 ' + code + '，请检查房间号'); }
+        else if (joinTries < JOIN_RETRIES) {
+          joinTries++;
+          status = `正在寻找房主…（${joinTries}/${JOIN_RETRIES}）`; render();
+          scheduleRetry(JOIN_RETRY_MS);
+        } else {
+          status = ''; peer.destroy(); peer = null; role = null; clearSession(); render();
+          toast('找不到房间 ' + code + '，请检查房间号，或让房主保持页面在前台');
+        }
       } else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) {
         status = '网络有问题，重连中…'; render(); scheduleRetry(3000);
       } else { console.warn(e); }
@@ -180,7 +263,10 @@
     clearTimeout(retryTimer);
     retryTimer = setTimeout(() => {
       if (!peer || peer.destroyed) return;
-      if (peer.disconnected) { peer.reconnect(); return scheduleRetry(ms); }
+      if (peer.disconnected) {
+        try { peer.reconnect(); } catch (e) { }
+        return scheduleRetry(ms);
+      }
       connectHost();
     }, ms);
   }
@@ -191,18 +277,30 @@
     const openTimeout = setTimeout(() => { if (!c.open && hostConn === c) scheduleRetry(500); }, 10000);
     c.on('open', () => {
       clearTimeout(openTimeout);
-      everConnected = true; status = '';
+      everConnected = true; joinTries = 0; status = '';
       c.send({ t: 'hello', cid: myId, name: myName });
-      saveSession(); render();
+      saveSession(); startHeartbeat(); render();
     });
     c.on('data', msg => {
+      hbLast = Date.now();
+      if (msg.t === 'pong') return;
       if (msg.t === 'state') setView(msg.v);
       else if (msg.t === 'err') toast(msg.msg);
       else if (msg.t === 'fatal') { toast(msg.msg); leave(true); }
     });
     c.on('close', () => {
       if (hostConn !== c || !role) return;
-      status = '与房主断开，重连中…'; render(); scheduleRetry(2000);
+      stopHeartbeat(); status = '与房主断开，重连中…'; render(); scheduleRetry(2000);
+    });
+    c.on('error', () => {
+      if (hostConn !== c || !role) return;
+      stopHeartbeat(); status = '与房主连接出错，重连中…'; render(); scheduleRetry(2000);
+    });
+    c.on('iceStateChanged', s => {
+      if (hostConn !== c || !role) return;
+      if (s === 'failed' || s === 'closed') {
+        stopHeartbeat(); status = '连接断开，重连中…'; render(); scheduleRetry(2000);
+      }
     });
   }
 
@@ -215,9 +313,11 @@
   function leave(silent) {
     if (!silent && !confirm(role === 'host' ? '你是房主，离开后其他人将无法继续。确定离开？' : '确定离开房间？')) return;
     clearTimeout(retryTimer);
+    if (peerReconnectTimer) { clearTimeout(peerReconnectTimer); peerReconnectTimer = null; }
+    stopHeartbeat();
     if (role === 'host' && hostState) store.del('dw_host_' + hostState.code);
     if (peer) peer.destroy();
-    peer = null; hostConn = null; role = null; hostState = null; view = null; status = ''; everConnected = false;
+    peer = null; hostConn = null; role = null; hostState = null; view = null; status = ''; everConnected = false; joinTries = 0;
     for (const k in conns) delete conns[k];
     clearSession(); history.replaceState(null, '', location.pathname + (/[?&]local\b/.test(location.search) ? '?local' : ''));
     render();
@@ -516,6 +616,13 @@
 
   // ---------- 启动 ----------
   window.addEventListener('beforeunload', e => { if (role === 'host' && view && view.phase !== 'lobby' && view.phase !== 'end') { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('offline', () => { if (role) { status = '网络已断开，等待恢复…'; render(); } });
+  window.addEventListener('online', () => {
+    if (!role) return;
+    if ((role === 'host' && peer && peer.open) || (role === 'client' && hostConn && hostConn.open)) status = '';
+    render(); nudgeNetwork();
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) nudgeNetwork(); });
 
   Cards.init().then(() => {
     const sess = store.get('dw_sess', sessionStorage);

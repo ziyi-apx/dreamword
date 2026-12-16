@@ -118,4 +118,53 @@ cp index.html gallery.html "$OUT"/
 cp -R css js "$OUT"/
 cp .nojekyll "$OUT"/
 
+# 生成联机网络配置：可用 TURN_* / PEER_* 环境变量注入 TURN 或自定义 PeerServer；
+# 都没设置时使用仓库里的 js/net-config.js 默认值（STUN）。
+if [ -n "${TURN_URL:-}" ] || [ -n "${PEER_HOST:-}" ]; then
+OUT_JS="$(cd "$OUT/js" && pwd)"
+python3 - "$OUT_JS/net-config.js" <<'PY'
+import json, os, sys
+path = sys.argv[1]
+stun = ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478']
+ice = [{'urls': stun}]
+turn_urls = [u.strip() for u in os.environ.get('TURN_URL', '').split(',') if u.strip()]
+if turn_urls:
+    turn = {'urls': turn_urls}
+    user = os.environ.get('TURN_USERNAME', '').strip()
+    cred = os.environ.get('TURN_PASSWORD', '').strip()
+    if user:
+        turn['username'] = user
+    if cred:
+        turn['credential'] = cred
+    ice.append(turn)
+cfg = {'iceServers': ice}
+host = os.environ.get('PEER_HOST', '').strip()
+if host:
+    po = {'host': host}
+    port = os.environ.get('PEER_PORT', '').strip()
+    if port:
+        try:
+            po['port'] = int(port)
+        except ValueError:
+            sys.exit('PEER_PORT 必须是数字')
+    p = os.environ.get('PEER_PATH', '').strip()
+    if p:
+        po['path'] = p
+    key = os.environ.get('PEER_KEY', '').strip()
+    if key:
+        po['key'] = key
+    secure = os.environ.get('PEER_SECURE', '').strip().lower()
+    if secure in ('1', 'true', 'yes'):
+        po['secure'] = True
+    elif secure in ('0', 'false', 'no'):
+        po['secure'] = False
+    cfg['peerOptions'] = po
+with open(path, 'w', encoding='utf-8') as f:
+    f.write('window.DW_NET = ' + json.dumps(cfg, ensure_ascii=False) + ';\n')
+print('网络配置：TURN=' + ('是' if turn_urls else '否') + '，自定义信令=' + ('是' if host else '否'))
+PY
+else
+  echo "网络配置：使用 js/net-config.js 默认值（STUN）"
+fi
+
 echo "站点已生成到 $OUT/（$SUMMARY，按牌包按需加载）"

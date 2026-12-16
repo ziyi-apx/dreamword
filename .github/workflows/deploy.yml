@@ -50,6 +50,15 @@ jobs:
       - name: 解密卡包并组装站点
         env:
           CARDS_PASSWORD: ${{ secrets.CARDS_PASSWORD }}
+          # 可选：TURN（对称 NAT / 跨运营商）与自定义 PeerServer
+          TURN_URL: ${{ secrets.TURN_URL }}
+          TURN_USERNAME: ${{ secrets.TURN_USERNAME }}
+          TURN_PASSWORD: ${{ secrets.TURN_PASSWORD }}
+          PEER_HOST: ${{ secrets.PEER_HOST }}
+          PEER_PORT: ${{ secrets.PEER_PORT }}
+          PEER_PATH: ${{ secrets.PEER_PATH }}
+          PEER_KEY: ${{ secrets.PEER_KEY }}
+          PEER_SECURE: ${{ secrets.PEER_SECURE }}
         run: bash scripts/build-site.sh
 
       - uses: actions/configure-pages@v5
