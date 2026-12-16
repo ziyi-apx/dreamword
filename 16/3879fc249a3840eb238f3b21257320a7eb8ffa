@@ -1,0 +1,16 @@
+.gitignore
+  h_0992937d83b553 23-25
+scripts/build-site.sh
+  h_0992937d83b553 166-185
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "163879fc249a3840eb238f3b21257320a7eb8ffa",
+  "prompts": {},
+  "humans": {
+    "h_0992937d83b553": {
+      "author": "ziyi-apx <a_crazy_czy@163.com>"
+    }
+  }
+}
