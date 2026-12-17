@@ -12,10 +12,19 @@
     return { code, phase: 'lobby', players: [], deck: [], discard: [], teller: 0, round: 0, clue: '', subs: {}, table: [], votes: {}, result: null, ready: {}, target: TARGET, deckSize: 84, packId: null, packId2: null };
   }
 
+  function cleanName(s, raw, exceptId) {
+    let name = String(raw || '').trim().slice(0, 12) || '玩家';
+    const base = name;
+    let k = 2;
+    while (s.players.some(p => p.id !== exceptId && p.name === name)) {
+      const suffix = String(k++);
+      name = base.slice(0, 12 - suffix.length) + suffix;
+    }
+    return name;
+  }
+
   function addPlayer(s, id, name) {
-    name = String(name || '').trim().slice(0, 12) || '玩家';
-    let base = name, k = 2;
-    while (s.players.some(p => p.name === name)) name = base + k++;
+    name = cleanName(s, name, null);
     s.players.push({ id, name, score: 0, hand: [], online: true });
   }
 
@@ -47,6 +56,13 @@
         const ti = s.players.findIndex(p => p.id === a.id);
         if (ti <= 0) fail('不能移除');
         s.players.splice(ti, 1);
+        return true;
+      }
+      case 'rename': {
+        const target = s.players.find(p => p.id === String(a.id || pid));
+        if (!target) fail('玩家不存在');
+        if (target.id !== pid && pi !== 0) fail('只有房主可以给别人改名');
+        target.name = cleanName(s, a.name, target.id);
         return true;
       }
       case 'tell': {
@@ -148,6 +164,20 @@
     s.phase = 'reveal';
   }
 
+  // 把房主身份转给 id 对应的玩家（players[0] 是房主）
+  function makeHost(s, id) {
+    const idx = s.players.findIndex(p => p.id === id);
+    if (idx < 0) return false;
+    if (idx === 0) return true;
+    const teller = s.teller || 0;
+    const tmp = s.players[0];
+    s.players[0] = s.players[idx];
+    s.players[idx] = tmp;
+    if (teller === 0) s.teller = idx;
+    else if (teller === idx) s.teller = 0;
+    return true;
+  }
+
   function viewFor(s, pid) {
     const me = s.players.find(p => p.id === pid);
     const tellerId = s.players[s.teller] ? s.players[s.teller].id : null;
@@ -170,5 +200,5 @@
     };
   }
 
-  window.Game = { HAND, MIN, MAX, newState, addPlayer, apply, viewFor };
+  window.Game = { HAND, MIN, MAX, newState, addPlayer, apply, viewFor, makeHost };
 })();

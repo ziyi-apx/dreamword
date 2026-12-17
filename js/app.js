@@ -45,6 +45,8 @@
   let retryTimer = null, everConnected = false, peerReconnectTimer = null;
   let joinTries = 0;
   let hbTimer = null, hbLast = 0;
+  let transferTarget = null, transferTimer = null;   // 房主正在把房主身份转给谁
+  let pendingHost = null, hostTakeoverTimer = null;  // 玩家：收到新房主状态，等待旧房主断开
 
   function saveSession() {
     const sess = { role, code, cid: myId, name: myName };
@@ -112,6 +114,10 @@
     stopHeartbeat();
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
     if (peerReconnectTimer) { clearTimeout(peerReconnectTimer); peerReconnectTimer = null; }
+    transferTarget = null;
+    if (transferTimer) { clearTimeout(transferTimer); transferTimer = null; }
+    pendingHost = null;
+    if (hostTakeoverTimer) { clearTimeout(hostTakeoverTimer); hostTakeoverTimer = null; }
     if (restoreCode && !hostState) hostState = store.get('dw_host_' + code);
     if (!hostState) {
       hostState = Game.newState(code);
@@ -126,7 +132,7 @@
   }
 
   function setHostPack(id) {
-    if (!hostState || hostState.phase !== 'lobby') return;
+    if (transferTarget || !hostState || hostState.phase !== 'lobby') return;
     const pack = Cards.pack(id);
     if (!pack) return;
     hostState.packId = pack.id;
@@ -136,7 +142,7 @@
   }
 
   function setHostPack2(id) {
-    if (!hostState || hostState.phase !== 'lobby') return;
+    if (transferTarget || !hostState || hostState.phase !== 'lobby') return;
     if (id === '') hostState.packId2 = null;
     else {
       if (id === hostState.packId || !Cards.pack(id)) return;
@@ -148,20 +154,27 @@
 
   function openHostPeer(name, restoreCode, attempt) {
     if (peer) peer.destroy();
-    peer = new Peer(PREFIX + code, PEER_OPTS);
-    peer.on('open', () => {
+    const p = new Peer(PREFIX + code, PEER_OPTS);
+    peer = p;
+    p.on('open', () => {
+      if (role !== 'host' || peer !== p) return;
       if (peerReconnectTimer) { clearTimeout(peerReconnectTimer); peerReconnectTimer = null; }
       status = ''; everConnected = true;
       saveSession(); saveHost(); broadcast();
     });
-    peer.on('connection', conn => {
+    p.on('connection', conn => {
+      if (role !== 'host' || !hostState) { try { conn.close(); } catch (e) { } return; }
       conn.on('data', msg => onHostMsg(conn, msg));
       conn.on('close', () => onHostClose(conn));
       conn.on('error', () => onHostClose(conn));
       conn.on('iceStateChanged', s => { if (s === 'failed' || s === 'closed') onHostClose(conn); });
     });
-    peer.on('disconnected', () => { status = '与信令服务器断开，重连中…'; render(); reconnectPeerLater(1500); });
-    peer.on('error', e => {
+    p.on('disconnected', () => {
+      if (role !== 'host' || peer !== p) return;
+      status = '与信令服务器断开，重连中…'; render(); reconnectPeerLater(1500);
+    });
+    p.on('error', e => {
+      if (role !== 'host' || peer !== p) return;
       if (e.type === 'unavailable-id') {
         if (restoreCode) {               // 刷新后旧 ID 还没释放，稍后重试
           status = '正在恢复房间（最多约 1 分钟）…'; render();
@@ -180,6 +193,7 @@
 
   function onHostMsg(conn, msg) {
     if (!msg || typeof msg !== 'object') return;
+    if (!hostState) return;
     if (msg.t === 'hello') {
       const cid = String(msg.cid || '');
       let p = hostState.players.find(x => x.id === cid);
@@ -194,7 +208,20 @@
       conns[cid] = conn; conn.cid = cid; p.online = true;
       saveHost(); broadcast();
     } else if (msg.t === 'act' && conn.cid) {
+      if (transferTarget) {
+        try { conn.send({ t: 'err', msg: '正在转移房主，请稍候…' }); } catch (e) { }
+        return;
+      }
       doAct(conn.cid, msg.a, err => conn.send({ t: 'err', msg: err }));
+    } else if (msg.t === 'hostAck') {
+      if (transferTarget && conn.cid === transferTarget) {
+        const p = hostState.players.find(x => x.id === transferTarget);
+        const who = p ? p.name : '';
+        if (transferTimer) { clearTimeout(transferTimer); transferTimer = null; }
+        transferTarget = null;
+        if (who) toast('已把房主转给 ' + who);
+        becomeClientAfterTransfer();
+      }
     } else if (msg.t === 'ping') {
       try { conn.send({ t: 'pong' }); } catch (e) { }
     }
@@ -202,8 +229,66 @@
   function onHostClose(conn) {
     if (!conn.cid || conns[conn.cid] !== conn) return;
     delete conns[conn.cid];
+    if (!hostState) return;
     const p = hostState.players.find(x => x.id === conn.cid);
     if (p) { p.online = false; broadcast(); }
+    if (transferTarget === conn.cid) {
+      transferTarget = null;
+      if (transferTimer) { clearTimeout(transferTimer); transferTimer = null; }
+      status = ''; render(); toast('房主转交失败，对方已离线');
+    }
+  }
+
+  function transferHostTo(id, confirmed) {
+    if (role !== 'host' || !hostState) return;
+    const p = hostState.players.find(x => x.id === id);
+    if (!p || id === myId) return;
+    if (transferTarget) { toast('正在转移房主，请稍候…'); return; }
+    const c = conns[id];
+    if (!p.online || !c || !c.open) { toast('这个玩家现在不在线，没法转交房主'); return; }
+    if (!confirmed && !confirm(`把房主转给 ${p.name}？\n你会变成普通玩家，所有玩家会重新连接一次。`)) return;
+    transferTarget = id;
+    if (transferTimer) clearTimeout(transferTimer);
+    transferTimer = setTimeout(() => {
+      if (transferTarget !== id) return;
+      transferTarget = null; transferTimer = null; status = ''; render();
+      toast('房主转交超时，请重试');
+    }, 8000);
+    status = `正在把房主转给 ${p.name}…`; render();
+    try { c.send({ t: 'becomeHost', state: hostState, code }); }
+    catch (e) {
+      transferTarget = null;
+      if (transferTimer) { clearTimeout(transferTimer); transferTimer = null; }
+      status = ''; render(); toast('房主转交失败，请重试');
+    }
+  }
+
+  function transferHostPrompt() {
+    if (role !== 'host' || !view) return;
+    const others = view.players.filter(p => p.id !== view.me);
+    if (!others.length) { toast('还没有其他玩家'); return; }
+    const lines = others.map((p, i) => `${i + 1}. ${p.name}${p.online ? '' : '（离线）'}`).join('\n');
+    const input = prompt('把房主转给谁？输入编号：\n' + lines, '');
+    if (input == null) return;
+    const target = others[Number(input) - 1];
+    if (!target) { toast('编号不对'); return; }
+    transferHostTo(target.id, true);
+  }
+
+  function becomeClientAfterTransfer() {
+    const name = myName, id = myId, room = code;
+    transferTarget = null;
+    if (transferTimer) { clearTimeout(transferTimer); transferTimer = null; }
+    if (peerReconnectTimer) { clearTimeout(peerReconnectTimer); peerReconnectTimer = null; }
+    stopHeartbeat();
+    for (const k in conns) delete conns[k];
+    role = null; hostState = null; hostConn = null;
+    if (peer) peer.destroy();
+    peer = null; view = null; pick = null; status = '';
+    clearTimeout(retryTimer); retryTimer = null;
+    store.del('dw_host_' + room);
+    startClient(name, room, id);
+    saveSession();
   }
 
   function doAct(pid, a, onErr) {
@@ -215,6 +300,7 @@
   }
 
   function broadcast() {
+    if (!hostState) return;
     for (const p of hostState.players) {
       if (p.id === myId) continue;
       const c = conns[p.id];
@@ -235,15 +321,25 @@
     stopHeartbeat();
     clearTimeout(retryTimer); retryTimer = null;
     if (peerReconnectTimer) { clearTimeout(peerReconnectTimer); peerReconnectTimer = null; }
+    transferTarget = null;
+    if (transferTimer) { clearTimeout(transferTimer); transferTimer = null; }
+    pendingHost = null;
+    if (hostTakeoverTimer) { clearTimeout(hostTakeoverTimer); hostTakeoverTimer = null; }
     if (hostConn) { try { hostConn.close(); } catch (e) { } hostConn = null; }
     status = '正在连接房间 ' + code + '…'; render();
     if (peer) peer.destroy();
-    peer = new Peer(PEER_OPTS);
-    peer.on('open', () => {
+    const p = new Peer(PEER_OPTS);
+    peer = p;
+    p.on('open', () => {
+      if (role !== 'client' || peer !== p) return;
       if (!hostConn || !hostConn.open) connectHost();
     });
-    peer.on('disconnected', () => { status = '与信令服务器断开，重连中…'; render(); reconnectPeerLater(1500); });
-    peer.on('error', e => {
+    p.on('disconnected', () => {
+      if (role !== 'client' || peer !== p) return;
+      status = '与信令服务器断开，重连中…'; render(); reconnectPeerLater(1500);
+    });
+    p.on('error', e => {
+      if (role !== 'client' || peer !== p) return;
       if (e.type === 'peer-unavailable') {
         if (everConnected) { status = '房主暂时离线，等待重连…'; render(); scheduleRetry(3000); }
         else if (joinTries < JOIN_RETRIES) {
@@ -251,7 +347,7 @@
           status = `正在寻找房主…（${joinTries}/${JOIN_RETRIES}）`; render();
           scheduleRetry(JOIN_RETRY_MS);
         } else {
-          status = ''; peer.destroy(); peer = null; role = null; clearSession(); render();
+          status = ''; p.destroy(); peer = null; role = null; clearSession(); render();
           toast('找不到房间 ' + code + '，请检查房间号，或让房主保持页面在前台');
         }
       } else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) {
@@ -271,40 +367,83 @@
     }, ms);
   }
   function connectHost() {
+    if (role !== 'client' || !peer) return;
     if (hostConn) { try { hostConn.close(); } catch (e) { } }
     const c = peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
     hostConn = c;
     const openTimeout = setTimeout(() => { if (!c.open && hostConn === c) scheduleRetry(500); }, 10000);
     c.on('open', () => {
+      if (hostConn !== c || role !== 'client') return;
       clearTimeout(openTimeout);
       everConnected = true; joinTries = 0; status = '';
       c.send({ t: 'hello', cid: myId, name: myName });
       saveSession(); startHeartbeat(); render();
     });
     c.on('data', msg => {
+      if (hostConn !== c || role !== 'client') return;
       hbLast = Date.now();
       if (msg.t === 'pong') return;
       if (msg.t === 'state') setView(msg.v);
       else if (msg.t === 'err') toast(msg.msg);
       else if (msg.t === 'fatal') { toast(msg.msg); leave(true); }
+      else if (msg.t === 'becomeHost') acceptHostTransfer(c, msg);
     });
     c.on('close', () => {
-      if (hostConn !== c || !role) return;
+      if (hostConn !== c || role !== 'client') return;
+      if (pendingHost) { beginHostTakeover(); return; }
       stopHeartbeat(); status = '与房主断开，重连中…'; render(); scheduleRetry(2000);
     });
     c.on('error', () => {
-      if (hostConn !== c || !role) return;
+      if (hostConn !== c || role !== 'client' || pendingHost) return;
       stopHeartbeat(); status = '与房主连接出错，重连中…'; render(); scheduleRetry(2000);
     });
     c.on('iceStateChanged', s => {
-      if (hostConn !== c || !role) return;
+      if (hostConn !== c || role !== 'client' || pendingHost) return;
       if (s === 'failed' || s === 'closed') {
         stopHeartbeat(); status = '连接断开，重连中…'; render(); scheduleRetry(2000);
       }
     });
   }
 
+  function acceptHostTransfer(c, msg) {
+    if (role !== 'client' || !msg.state || !Array.isArray(msg.state.players)) return;
+    if (msg.code && msg.code !== code) return;
+    if (!msg.state.players.some(p => p.id === myId)) return;
+    if (pendingHost) return;
+    pendingHost = msg.state;
+    try { c.send({ t: 'hostAck' }); } catch (e) { }
+    status = '正在接管房主…'; render();
+    if (hostTakeoverTimer) clearTimeout(hostTakeoverTimer);
+    hostTakeoverTimer = setTimeout(() => {
+      if (!pendingHost) return;
+      pendingHost = null; hostTakeoverTimer = null;
+      status = '房主转交没有完成，请重试'; render();
+    }, 6000);
+  }
+
+  function beginHostTakeover() {
+    const st = pendingHost;
+    pendingHost = null;
+    if (hostTakeoverTimer) { clearTimeout(hostTakeoverTimer); hostTakeoverTimer = null; }
+    if (!st) return;
+    stopHeartbeat();
+    clearTimeout(retryTimer); retryTimer = null;
+    if (peerReconnectTimer) { clearTimeout(peerReconnectTimer); peerReconnectTimer = null; }
+    if (hostConn) { try { hostConn.close(); } catch (e) { } hostConn = null; }
+    if (!Game.makeHost(st, myId)) { toast('房主转交失败'); return; }
+    hostState = st;
+    if (st.code) code = st.code;
+    myName = (st.players.find(p => p.id === myId) || {}).name || myName;
+    view = null; pick = null;
+    status = '你已成为房主，正在接管房间…'; render();
+    saveHost();
+    startHost(myName, code, 0);
+    saveSession();
+    toast('你已成为房主');
+  }
+
   function act(a) {
+    if (role === 'host' && transferTarget) { toast('正在转移房主，请稍候…'); return; }
     if (role === 'host') doAct(myId, a, toast);
     else if (hostConn && hostConn.open) hostConn.send({ t: 'act', a });
     else toast('还没连上房主');
@@ -314,6 +453,9 @@
     if (!silent && !confirm(role === 'host' ? '你是房主，离开后其他人将无法继续。确定离开？' : '确定离开房间？')) return;
     clearTimeout(retryTimer);
     if (peerReconnectTimer) { clearTimeout(peerReconnectTimer); peerReconnectTimer = null; }
+    if (transferTimer) { clearTimeout(transferTimer); transferTimer = null; }
+    if (hostTakeoverTimer) { clearTimeout(hostTakeoverTimer); hostTakeoverTimer = null; }
+    transferTarget = null; pendingHost = null;
     stopHeartbeat();
     if (role === 'host' && hostState) store.del('dw_host_' + hostState.code);
     if (peer) peer.destroy();
@@ -327,6 +469,10 @@
   function setView(v) {
     const prevPhase = view && view.phase;
     view = v;
+    if (v && v.me && Array.isArray(v.players)) {
+      const me = v.players.find(p => p.id === v.me);
+      if (me && me.name && me.name !== myName) { myName = me.name; saveSession(); }
+    }
     if (v.packId) Cards.usePacks([v.packId, v.packId2].filter(Boolean));
     if (prevPhase !== v.phase) pick = null;
     render();
@@ -352,7 +498,7 @@
       const cls = [p.id === v.me ? 'me' : '', p.id === v.tellerId && v.phase !== 'lobby' && v.phase !== 'end' ? 'teller' : '', p.done ? 'done' : '', p.online ? '' : 'off'].join(' ');
       return `<div class="chip ${cls}"><span class="nm">${p.id === v.tellerId && v.phase !== 'lobby' && v.phase !== 'end' ? '🪶 ' : ''}${esc(p.name)}</span>${v.phase === 'lobby' ? '' : `<b>${p.score}</b>`}${p.done ? '<i>✓</i>' : ''}</div>`;
     }).join('');
-    return `<header><div class="row"><div class="room">房间 <b>${esc(v.code)}</b> <button class="link" data-act="share">分享</button></div>
+    return `<header><div class="row"><div class="room">房间 <b>${esc(v.code)}</b> <button class="link" data-act="share">分享</button> <button class="link" data-act="rename-self">改名</button></div>
       <div class="meta">${v.phase !== 'lobby' ? `第 ${v.round} 轮 · 牌堆 ${v.deckLeft} · 弃牌 ${v.discardLeft || 0}${packName ? ' · ' + esc(packName) : ''}` : ''} <button class="link" data-act="menu">⋯</button></div></div>
       <div class="chips">${chips}</div></header>`;
   }
@@ -369,7 +515,7 @@
         const n = v.players.length;
         return `<section class="panel"><h2>等待玩家加入（${n}/6）</h2>
           <p class="muted">让朋友打开这个网页，输入房间号 <b class="big">${esc(v.code)}</b>，或直接点「分享」把链接发给他们。</p>
-          <ul class="plist">${v.players.map((p, i) => `<li>${esc(p.name)}${i === 0 ? ' <span class="tag">房主</span>' : ''}${p.id === v.me ? ' <span class="tag">你</span>' : ''}${p.online ? '' : ' <span class="tag off">离线</span>'}${isHost && i > 0 ? ` <button class="link danger" data-act="kick" data-id="${esc(p.id)}">移除</button>` : ''}</li>`).join('')}</ul>
+          <ul class="plist">${v.players.map((p, i) => `<li>${esc(p.name)}${i === 0 ? ' <span class="tag">房主</span>' : ''}${p.id === v.me ? ' <span class="tag">你</span>' : ''}${p.online ? '' : ' <span class="tag off">离线</span>'}${(isHost || p.id === v.me) ? ` <button class="link" data-act="rename" data-id="${esc(p.id)}">改名</button>` : ''}${isHost && i > 0 && p.online ? ` <button class="link" data-act="transfer" data-id="${esc(p.id)}">设为房主</button>` : ''}${isHost && i > 0 ? ` <button class="link danger" data-act="kick" data-id="${esc(p.id)}">移除</button>` : ''}</li>`).join('')}</ul>
           ${deckHTML(v, isHost)}
           ${isHost ? `<button class="btn" data-act="start" ${n < Game.MIN || n > Game.MAX ? 'disabled' : ''}>开始游戏</button>${n < Game.MIN ? `<p class="muted small">至少需要 ${Game.MIN} 人</p>` : ''}` : '<p class="muted">等待房主开始游戏…</p>'}
           </section>${rulesHTML()}`;
@@ -568,6 +714,9 @@
       }
       case 'start': act({ type: 'start' }); break;
       case 'kick': act({ type: 'kick', id: actEl.dataset.id }); break;
+      case 'rename-self': renameSelf(); break;
+      case 'rename': renamePlayer(actEl.dataset.id); break;
+      case 'transfer': transferHostTo(actEl.dataset.id); break;
       case 'next': act({ type: 'next' }); break;
       case 'restart': act({ type: 'restart' }); break;
       case 'confirm': {
@@ -599,10 +748,46 @@
     else prompt('复制这个链接：', link);
   }
   function menu() {
+    if (!view) return;
     const isHost = role === 'host';
-    const choice = prompt((isHost && view.phase !== 'lobby' && view.phase !== 'end' ? '输入 1 提前结束本局\n' : '') + '输入 2 离开房间', '');
-    if (choice === '1' && isHost) { if (confirm('确定提前结束并结算？')) act({ type: 'endnow' }); }
-    else if (choice === '2') leave();
+    const active = view.phase !== 'lobby' && view.phase !== 'end';
+    const lines = [];
+    let endChoice = null, transferChoice = null, renameChoice = null, leaveChoice = null;
+    let i = 1;
+    if (isHost && active) { endChoice = String(i++); lines.push(`${endChoice} 提前结束本局`); }
+    if (isHost) { transferChoice = String(i++); lines.push(`${transferChoice} 转移房主`); }
+    renameChoice = String(i++); lines.push(`${renameChoice} 改名`);
+    leaveChoice = String(i++); lines.push(`${leaveChoice} 离开房间`);
+    const choice = prompt('选择操作：\n' + lines.join('\n'), '');
+    if (choice == null || choice === '') return;
+    if (choice === endChoice) { if (confirm('确定提前结束并结算？')) act({ type: 'endnow' }); }
+    else if (choice === transferChoice) transferHostPrompt();
+    else if (choice === renameChoice) renameSelf();
+    else if (choice === leaveChoice) leave();
+  }
+
+  function renameSelf() {
+    if (!view) return;
+    const me = view.players.find(p => p.id === view.me);
+    if (!me) return;
+    const n = prompt('你的新名字', me.name);
+    if (n == null) return;
+    requestRename(view.me, n);
+  }
+
+  function renamePlayer(id) {
+    const p = view && view.players.find(x => x.id === id);
+    if (!p) return;
+    const n = prompt('把 ' + p.name + ' 改名为', p.name);
+    if (n == null) return;
+    requestRename(id, n);
+  }
+
+  function requestRename(id, name) {
+    const clean = String(name || '').trim();
+    if (!clean) { toast('名字不能为空'); return; }
+    if (clean.length > 12) toast('名字最多 12 个字，已截断');
+    act({ type: 'rename', id, name: clean.slice(0, 12) });
   }
 
   // 牌面装载失败：把原因写在页面上，不要静默换用别的牌面

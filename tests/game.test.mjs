@@ -164,4 +164,45 @@ test('viewFor 会带上可选的第二个牌包 id', () => {
   assert.equal(v.packId2, 'quest');
 });
 
+console.log('\n改名与房主转移');
+test('玩家可以给自己改名，房主可以给别人改名', () => {
+  const s = setup(3);
+  Game.apply(s, 'p1', { type: 'rename', name: ' 新名字 ' });
+  assert.equal(s.players[1].name, '新名字');
+  assert.throws(() => Game.apply(s, 'p1', { type: 'rename', id: 'p2', name: '越权' }), /只有房主/);
+  Game.apply(s, 'p0', { type: 'rename', id: 'p2', name: '阿黄' });
+  assert.equal(s.players[2].name, '阿黄');
+});
+test('改名重名会自动加后缀，空名字变“玩家”', () => {
+  const s = setup(3);
+  Game.apply(s, 'p0', { type: 'rename', id: 'p1', name: 'P0' });
+  assert.equal(s.players[1].name, 'P02');
+  Game.apply(s, 'p1', { type: 'rename', name: '   ' });
+  assert.equal(s.players[1].name, '玩家');
+});
+test('makeHost 把新房主放到 players[0] 并保持讲述者不变', () => {
+  for (const teller of [0, 1, 2]) {
+    const s = Game.newState('TEST');
+    for (let i = 0; i < 3; i++) Game.addPlayer(s, 'p' + i, 'P' + i);
+    s.teller = teller;
+    assert.equal(Game.makeHost(s, 'p2'), true);
+    assert.equal(s.players[0].id, 'p2');
+    assert.equal(s.players[2].id, 'p0');
+    assert.equal(s.players[s.teller].id, ['p0', 'p1', 'p2'][teller]);
+    assert.equal(Game.viewFor(s, 'p0').hostId, 'p2');
+  }
+});
+test('makeHost 后只有新房主能开始游戏', () => {
+  const s = Game.newState('TEST');
+  for (let i = 0; i < 3; i++) Game.addPlayer(s, 'p' + i, 'P' + i);
+  Game.makeHost(s, 'p2');
+  assert.throws(() => Game.apply(s, 'p0', { type: 'start' }), /只有房主/);
+  Game.apply(s, 'p2', { type: 'start' });
+  assert.equal(s.phase, 'tell');
+});
+test('makeHost 不存在的玩家返回 false', () => {
+  const s = Game.newState('TEST');
+  assert.equal(Game.makeHost(s, 'nope'), false);
+});
+
 console.log(`\nOK ${n} 项测试全部通过`);
